@@ -1,4 +1,5 @@
 <!doctype html>
+<script>var CFG={GAS_URL:'https://script.google.com/macros/s/AKfycbzGMQ0tuuLegt8Rr_eMnvkOpYy7MbHijZhRp94Q6l5na6GDnpcek7CfdDlwu0R_nsMCFw/exec'};</script>
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
@@ -341,6 +342,7 @@ button.mq-tile:active{background:var(--accent-soft)}
 .lgnote details.nd .nb{padding:.1rem .7rem .6rem;font-size:.86rem;line-height:1.6;overflow-wrap:anywhere}
 .lgnote .nlock{font-size:.8rem;color:var(--bad)}
 #lgb[disabled]{opacity:.55;cursor:not-allowed}
+.thr{display:grid;grid-template-columns:7.5rem 1fr 4.5rem;gap:.6rem;align-items:center;font-size:.88rem}.thr input[type=range]{width:100%}.thr output{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}@media (max-width:600px){.thr{grid-template-columns:1fr 3.5rem}.thr span{grid-column:1/-1}}
 </style>
 
 </head>
@@ -355,7 +357,7 @@ button.mq-tile:active{background:var(--accent-soft)}
 'use strict';
 
 /* ★★★ 部署 Apps Script 後,只需要把下面這一行換成「網頁應用程式網址」(以 /exec 結尾) ★★★ */
-var CFG={GAS_URL:'https://script.google.com/macros/s/AKfycbzGMQ0tuuLegt8Rr_eMnvkOpYy7MbHijZhRp94Q6l5na6GDnpcek7CfdDlwu0R_nsMCFw/exec'};
+/* 後端網址 CFG 已移到檔案最上方(第 2 行) */
 
 /* ★ 登入畫面公告:管理員要發公告時,新增/修改下面的項目即可(最新的放最前面)。
    date:公告日期;title:標題(可省略);text:內文(可換行 \n);until:到這一天(含)後自動不顯示(可省略)。
@@ -622,6 +624,7 @@ async function teamCall(body){
 }
 window.__isSup=function(){return!!session&&SUP_ROLES.indexOf(session.role)>=0};
 window.__fun={admin:function(){return teamCall({action:'funadmin'})},save:function(item,img){var b={action:'funsave',item:item};if(img!==undefined)b.img=img;return teamCall(b)},del:function(id){return teamCall({action:'fundel',id:id})},img:async function(id){var r=await api({action:'funimg',id:id},30000);return r&&r.ok?r.img:''}};
+window.__theme={get:async function(){if(!cfgOk())return null;return api({action:'themecfg'},15000)},admin:function(){return teamCall({action:'themeadmin'})},save:function(cfg){return teamCall({action:'themesave',cfg:cfg})}};
 window.__mypoa=function(){return teamCall({action:'mypoa'})};
 window.__team={load:function(){return teamCall({action:'team'})},photos:function(items){return teamCall({action:'photos',items:items})}};
 window.__localdb={uid:function(){return session&&session.uid},
@@ -683,6 +686,145 @@ window.claude={use:async function(k){await gate;return{db:db,user:user,downloads
 })();
 </script>
 <script>
+/* ===== 全站節期主題引擎:ThemePackManager + ParticleEngine =====
+ * 安全:只允許白名單語意化 CSS 變數,值必須是色碼(#hex / rgb() / hsl()),不接受分號、大括號或任何外部程式;
+ * 主題只在螢幕顯示(@media screen),列印與 .paper 成果報告不受影響。 */
+(function(){
+'use strict';
+var KEY='fangan_themecfg';
+var VARS=['--bg','--surface','--fg','--muted','--line','--accent','--accent-fg','--accent-soft','--ok','--ok-bg','--warn','--warn-bg','--info','--info-bg','--field'];
+var COLOR=/^(#[0-9a-fA-F]{3,8}|(?:rgb|hsl)a?\(\s*[-\d.%\s,\/]+\))$/;
+var ID=/^[A-Za-z0-9_\-]{2,40}$/;
+var POS=['bottom-right','bottom-left','top-right','top-left'],ANIM=['none','bounce','sway-glow','wiggle','float','twinkle','spin'];
+function isObj(o){return!!o&&typeof o==='object'&&!Array.isArray(o)}
+function clamp(v,lo,hi,d){v=Number(v);if(!isFinite(v))return d;return Math.min(hi,Math.max(lo,v))}
+function glyphs(s){return Array.from(String(s))}
+function bad(m){return{ok:false,err:m}}
+function range(a,lo,hi,d){if(!Array.isArray(a)||a.length<2)return d.slice();var x=clamp(a[0],lo,hi,d[0]),y=clamp(a[1],lo,hi,d[1]);return x<=y?[x,y]:[y,x]}
+/* 驗證並整理一個主題包;失敗回傳 {ok:false,err}。 */
+function validate(o){
+  if(!isObj(o))return bad('JSON 必須是一個物件({ ... })。');
+  var id=String(o.id==null?'':o.id).trim();
+  if(!ID.test(id))return bad('「id」必須是 2~40 個英數字、底線或連字號。');
+  if(id==='default')return bad('「default」是系統保留的 id,請換一個。');
+  var name=String(o.name==null?'':o.name).trim();
+  if(!name||name.length>40)return bad('「name」必填,且不可超過 40 字。');
+  var bp=String(o.brandPrefix==null?'':o.brandPrefix);
+  if(glyphs(bp).length>8||/[\u0000-\u001F"'\\<>{};]/.test(bp))return bad('「brandPrefix」最多 8 個字,且不可含引號、反斜線、角括號、分號或大括號。');
+  var tc=String(o.themeColor==null?'':o.themeColor).trim();
+  if(tc&&!/^#[0-9a-fA-F]{6}$/.test(tc))return bad('「themeColor」必須是 #rrggbb 格式(例如 #b8292f)。');
+  var cv=o.cssVars==null?{}:o.cssVars;if(!isObj(cv))return bad('「cssVars」必須是物件,內含 light、dark。');
+  var out={light:{},dark:{}};
+  var modes=Object.keys(cv);for(var mi=0;mi<modes.length;mi++)if(modes[mi]!=='light'&&modes[mi]!=='dark')return bad('「cssVars」只能有 light 與 dark,發現多餘的「'+modes[mi]+'」。');
+  for(var m=0;m<2;m++){var mode=m?'dark':'light',src=cv[mode];if(src==null)continue;if(!isObj(src))return bad('「cssVars.'+mode+'」必須是物件。');
+    var ks=Object.keys(src);for(var i=0;i<ks.length;i++){var k=ks[i],v=String(src[k]).trim();
+      if(VARS.indexOf(k)<0)return bad('「'+k+'」不在允許修改的變數清單中(允許:'+VARS.join('、')+')。');
+      if(!COLOR.test(v))return bad('「'+mode+' '+k+'」的值「'+v.slice(0,30)+'」不是合法顏色(請用 #hex、rgb() 或 hsl()),不可含分號或大括號。');
+      out[mode][k]=v}}
+  var p=o.particles==null?{}:o.particles;if(!isObj(p))return bad('「particles」必須是物件。');
+  var pr={enabled:p.enabled===true,count:Math.round(clamp(p.count,5,120,40)),shapes:[],colors:[],minSize:clamp(p.minSize,4,64,8),maxSize:clamp(p.maxSize,4,64,18),speedY:range(p.speedY,-5,10,[0.6,1.8]),speedX:range(p.speedX,-5,5,[-0.4,0.4]),sway:p.sway!==false};
+  if(pr.minSize>pr.maxSize){var t=pr.minSize;pr.minSize=pr.maxSize;pr.maxSize=t}
+  var sh=Array.isArray(p.shapes)?p.shapes:['•'];if(sh.length>12)return bad('「particles.shapes」最多 12 個符號。');
+  for(var s=0;s<sh.length;s++){var g=String(sh[s]);if(!g||glyphs(g).length>2||/[\u0000-\u001F]/.test(g))return bad('「particles.shapes」每個符號最多 2 個字元(例如 ❄)。');pr.shapes.push(g)}
+  if(!pr.shapes.length)pr.shapes=['•'];
+  var cl=Array.isArray(p.colors)?p.colors:['#ffffff'];if(cl.length>12)return bad('「particles.colors」最多 12 個顏色。');
+  for(var c=0;c<cl.length;c++){var cc=String(cl[c]).trim();if(!COLOR.test(cc))return bad('「particles.colors」的「'+cc.slice(0,30)+'」不是合法顏色。');pr.colors.push(cc)}
+  if(!pr.colors.length)pr.colors=['#ffffff'];
+  var cd={enabled:false,position:'bottom-right',scale:1,items:[]},cdIn=o.cornerDecor;
+  if(cdIn!=null){
+    if(!isObj(cdIn))return bad('「cornerDecor」必須是物件。');
+    cd.enabled=cdIn.enabled===true;cd.scale=Math.round(clamp(cdIn.scale,0.5,3,1)*100)/100;
+    var pos=String(cdIn.position==null?'bottom-right':cdIn.position);if(POS.indexOf(pos)<0)return bad('「cornerDecor.position」只能是:'+POS.join('、')+'。');cd.position=pos;
+    var its=cdIn.items==null?[]:cdIn.items;if(!Array.isArray(its)||its.length>8)return bad('「cornerDecor.items」必須是陣列,最多 8 個。');
+    for(var q=0;q<its.length;q++){var it=its[q];if(!isObj(it))return bad('「cornerDecor.items」第 '+(q+1)+' 項必須是物件。');
+      var ic=String(it.icon==null?'':it.icon);if(!ic||glyphs(ic).length>4||/[\u0000-\u001F<>&]/.test(ic))return bad('第 '+(q+1)+' 個裝飾的「icon」請放 1 個表情符號或文字(最多 4 個字元)。');
+      var an=String(it.anim==null?'none':it.anim);if(ANIM.indexOf(an)<0)return bad('第 '+(q+1)+' 個裝飾的「anim」只能是:'+ANIM.join('、')+'。');
+      var dl=String(it.delay==null?'0s':it.delay).trim(),dm=/^(\d{1,2}(?:\.\d{1,2})?)s$/.exec(dl);if(!dm||Number(dm[1])>10)return bad('第 '+(q+1)+' 個裝飾的「delay」格式為 0~10 秒,例如 "0.2s"。');
+      cd.items.push({icon:ic,anim:an,size:Math.round(clamp(it.size,12,96,32)),delay:Number(dm[1])+'s'})}}
+  return{ok:true,pack:{id:id,name:name,brandPrefix:bp,themeColor:tc,cssVars:out,particles:pr,cornerDecor:cd}}}
+function normalize(cfg){
+  var r={activeId:'default',packs:[]};if(!isObj(cfg))return r;var seen={};
+  (Array.isArray(cfg.packs)?cfg.packs:[]).forEach(function(p){var v=validate(p);if(v.ok&&!seen[v.pack.id]){seen[v.pack.id]=1;r.packs.push(v.pack)}});
+  if(typeof cfg.activeId==='string'&&seen[cfg.activeId])r.activeId=cfg.activeId;return r}
+/* ---------- 粒子引擎 ---------- */
+var PE={cv:null,cx:null,list:[],cfg:null,raf:0,last:0,on:false,w:0,h:0,dpr:1,rt:0,
+  mq:window.matchMedia?window.matchMedia('(prefers-reduced-motion: reduce)'):null,
+  reduced:function(){return!!(PE.mq&&PE.mq.matches)},
+  ensure:function(){
+    if(PE.cv)return;var c=document.createElement('canvas');c.id='festival-canvas';c.setAttribute('aria-hidden','true');
+    c.style.cssText='position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:9999';
+    document.body.appendChild(c);PE.cv=c;PE.cx=c.getContext('2d');PE.resize()},
+  resize:function(){if(!PE.cv)return;PE.dpr=Math.min(2,window.devicePixelRatio||1);PE.w=window.innerWidth;PE.h=window.innerHeight;PE.cv.width=Math.round(PE.w*PE.dpr);PE.cv.height=Math.round(PE.h*PE.dpr);PE.cx.setTransform(PE.dpr,0,0,PE.dpr,0,0)},
+  rnd:function(a,b){return a+Math.random()*(b-a)},
+  make:function(top){var c=PE.cfg;var f=Math.random();return{f:f,x:Math.random()*PE.w,y:top?-PE.rnd(0,PE.h*0.2):Math.random()*PE.h,s:c.minSize+(c.maxSize-c.minSize)*f,g:c.shapes[Math.floor(Math.random()*c.shapes.length)],col:c.colors[Math.floor(Math.random()*c.colors.length)],vy:PE.rnd(c.speedY[0],c.speedY[1]),vx:PE.rnd(c.speedX[0],c.speedX[1]),ph:Math.random()*6.28,pv:PE.rnd(0.01,0.03)}},
+  start:function(cfg){
+    PE.stop();if(!cfg||!cfg.enabled||PE.reduced())return;
+    PE.cfg=cfg;PE.ensure();PE.resize();PE.list=[];for(var i=0;i<cfg.count;i++)PE.list.push(PE.make(false));
+    PE.on=true;PE.cv.style.display='';PE.last=0;if(!document.hidden)PE.raf=requestAnimationFrame(PE.tick)},
+  /* 調整中即時更新數量與大小(不重新生成,畫面不閃) */
+  update:function(cfg){if(!PE.on){PE.start(cfg);return}PE.cfg=cfg;while(PE.list.length<cfg.count)PE.list.push(PE.make(false));if(PE.list.length>cfg.count)PE.list.length=cfg.count;PE.list.forEach(function(p){p.s=cfg.minSize+(cfg.maxSize-cfg.minSize)*p.f})},
+  stop:function(){PE.on=false;PE.cfg=null;if(PE.raf){cancelAnimationFrame(PE.raf);PE.raf=0}PE.list=[];if(PE.cv){PE.cx.clearRect(0,0,PE.w,PE.h);PE.cv.style.display='none'}},
+  tick:function(t){
+    PE.raf=0;if(!PE.on||document.hidden)return;
+    var dt=PE.last?Math.min(3,(t-PE.last)/16.7):1;PE.last=t;var cx=PE.cx,c=PE.cfg;cx.clearRect(0,0,PE.w,PE.h);cx.textBaseline='middle';cx.textAlign='center';
+    for(var i=0;i<PE.list.length;i++){var p=PE.list[i];
+      p.y+=p.vy*dt;p.ph+=p.pv*dt;p.x+=(p.vx+(c.sway?Math.sin(p.ph)*0.5:0))*dt;
+      if(p.y>PE.h+p.s||p.y<-p.s*3||p.x<-p.s*2||p.x>PE.w+p.s*2){var n=PE.make(true);if(p.vy<0){n.y=PE.h+n.s}PE.list[i]=p=n}
+      cx.font=Math.round(p.s)+'px "Noto Sans TC",sans-serif';cx.fillStyle=p.col;cx.fillText(p.g,p.x,p.y)}
+    PE.raf=requestAnimationFrame(PE.tick)}};
+document.addEventListener('visibilitychange',function(){if(!PE.cfg)return;if(document.hidden){if(PE.raf){cancelAnimationFrame(PE.raf);PE.raf=0}}else if(PE.on&&!PE.raf){PE.last=0;PE.raf=requestAnimationFrame(PE.tick)}});
+window.addEventListener('resize',function(){clearTimeout(PE.rt);PE.rt=setTimeout(PE.resize,150)});
+if(PE.mq){var rm=function(){if(PE.reduced())PE.stop();else if(TPM.current()&&TPM.current().particles.enabled)PE.start(TPM.current().particles)};if(PE.mq.addEventListener)PE.mq.addEventListener('change',rm);else if(PE.mq.addListener)PE.mq.addListener(rm)}
+/* ---------- 主題管理 ---------- */
+var st={cfg:{activeId:'default',packs:[]},preview:null,draft:null,curId:'',el:null,meta:null,cur:null};
+var DECOR_KF='@keyframes fdBounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-.45em)}}@keyframes fdSway{0%,100%{transform:rotate(-6deg);filter:drop-shadow(0 0 2px rgba(255,214,102,.35))}50%{transform:rotate(6deg);filter:drop-shadow(0 0 9px rgba(255,214,102,.95))}}@keyframes fdWiggle{0%,100%{transform:rotate(0)}20%{transform:rotate(-12deg)}40%{transform:rotate(10deg)}60%{transform:rotate(-6deg)}80%{transform:rotate(4deg)}}@keyframes fdFloat{0%,100%{transform:translateY(0) translateX(0)}50%{transform:translateY(-.3em) translateX(.12em)}}@keyframes fdTwinkle{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.85)}}@keyframes fdSpin{to{transform:rotate(360deg)}}';
+function DECOR_CSS(pos){
+  var v=pos.indexOf('top')===0?'top:calc(64px + env(safe-area-inset-top,0px))':'bottom:calc(10px + env(safe-area-inset-bottom,0px))',h=pos.indexOf('left')>0?'left:10px':'right:'+(pos==='bottom-right'?'76px':'10px'),o=pos.indexOf('left')>0?'left':'right',vv=pos.indexOf('top')===0?'top':'bottom';
+  return DECOR_KF+'#festival-decor{position:fixed;'+v+';'+h+';display:flex;align-items:flex-end;gap:6px;pointer-events:none;user-select:none;z-index:9998;transform-origin:'+vv+' '+o+'}#festival-decor span{display:inline-block;line-height:1;transform-origin:50% 90%;animation-duration:2s;animation-iteration-count:infinite;animation-timing-function:ease-in-out}'
+   +'#festival-decor .a-bounce{animation-name:fdBounce;animation-duration:1.5s}#festival-decor .a-sway-glow{animation-name:fdSway;animation-duration:3.2s}#festival-decor .a-wiggle{animation-name:fdWiggle;animation-duration:2.4s}#festival-decor .a-float{animation-name:fdFloat;animation-duration:3.4s}#festival-decor .a-twinkle{animation-name:fdTwinkle;animation-duration:1.8s}#festival-decor .a-spin{animation-name:fdSpin;animation-duration:7s;animation-timing-function:linear}'
+   +'@media (max-width:600px){#festival-decor{transform:scale(.7)}}@media (prefers-reduced-motion:reduce){#festival-decor span{animation:none!important}}@media print{#festival-decor{display:none!important}}'}
+function cssOf(p){
+  var blk=function(sel,o){var k=Object.keys(o);return k.length?sel+'{'+k.map(function(x){return x+':'+o[x]}).join(';')+'}':''};
+  var brand=p.brandPrefix?'.brand::before,#lgt::before{content:"'+p.brandPrefix+'"}':'';
+  var dc=p.cornerDecor&&p.cornerDecor.enabled&&p.cornerDecor.items.length?DECOR_CSS(p.cornerDecor.position):'';
+  return'@media screen{'+dc+blk(':root',p.cssVars.light)+'@media (prefers-color-scheme:dark){'+blk(':root:not([data-theme="light"])',p.cssVars.dark)+'}'+blk(':root[data-theme="dark"]',p.cssVars.dark)+brand+'}@media print{#festival-canvas{display:none!important}}'}
+function applyPack(p){
+  if(!st.el){st.el=document.getElementById('dynamic-festival-style');if(!st.el){st.el=document.createElement('style');st.el.id='dynamic-festival-style';document.head.appendChild(st.el)}}
+  if(!st.meta){st.meta=document.querySelector('meta[name="theme-color"]');if(st.meta&&!st.meta.getAttribute('data-orig'))st.meta.setAttribute('data-orig',st.meta.getAttribute('content')||'')}
+  st.cur=p||null;
+  var old=document.getElementById('festival-decor');if(old)old.remove();
+  if(p&&p.cornerDecor&&p.cornerDecor.enabled&&p.cornerDecor.items.length){var d=document.createElement('div');d.id='festival-decor';d.setAttribute('aria-hidden','true');
+    p.cornerDecor.items.forEach(function(it){var sp=document.createElement('span');sp.className='a-'+it.anim;sp.textContent=it.icon;sp.style.fontSize=Math.round(it.size*(p.cornerDecor.scale||1))+'px';sp.style.animationDelay=it.delay;d.appendChild(sp)});document.body.appendChild(d)}
+  if(!p){st.curId='';st.el.textContent='';if(st.meta)st.meta.setAttribute('content',st.meta.getAttribute('data-orig')||'#0b6b7a');PE.stop();return}
+  st.el.textContent=cssOf(p);
+  if(st.meta)st.meta.setAttribute('content',p.themeColor||st.meta.getAttribute('data-orig')||'#0b6b7a');
+  if(p.particles&&p.particles.enabled){if(PE.on&&st.curId===p.id)PE.update(p.particles);else PE.start(p.particles)}else PE.stop();
+  st.curId=p.id}
+function byId(id){for(var i=0;i<st.cfg.packs.length;i++)if(st.cfg.packs[i].id===id)return st.cfg.packs[i];return null}
+function refresh(){if(st.draft){applyPack(st.draft);return}applyPack(st.preview?(st.preview==='default'?null:byId(st.preview)):byId(st.cfg.activeId))}
+var TPM={
+  validate:validate,
+  /* 取得後端設定後呼叫:ThemePackManager.init(res.themeConfig) */
+  init:function(cfg,noCache){st.cfg=normalize(cfg);if(st.preview&&st.preview!=='default'&&!byId(st.preview))st.preview=null;if(!noCache){try{localStorage.setItem(KEY,JSON.stringify(st.cfg))}catch(e){}}refresh()},
+  boot:function(){
+    try{var c=localStorage.getItem(KEY);if(c)TPM.init(JSON.parse(c),true)}catch(e){}
+    if(window.__theme&&window.__theme.get)window.__theme.get().then(function(r){if(r&&r.ok&&r.themeConfig)TPM.init(r.themeConfig)}).catch(function(){})},
+  config:function(){return JSON.parse(JSON.stringify(st.cfg))},
+  current:function(){return st.cur},
+  activeId:function(){return st.cfg.activeId},
+  previewId:function(){return st.preview},
+  preview:function(id){st.preview=id&&(id==='default'||byId(id))?id:null;refresh()},
+  clearPreview:function(){st.preview=null;st.draft=null;refresh()},
+  /* 調整特效時的即時預覽:傳入尚未儲存的主題包;傳 null 結束 */
+  previewDraft:function(pk){var v=pk?validate(pk):null;st.draft=v&&v.ok?v.pack:null;refresh()},
+  /* 管理頁用:以最新(含未發布)設定覆蓋本機狀態,但不寫快取 */
+  setAdminConfig:function(cfg){st.cfg=normalize(cfg);if(st.preview&&st.preview!=='default'&&!byId(st.preview))st.preview=null;refresh()},
+  engine:PE};
+window.ThemePackManager=TPM;window.ParticleEngine=PE;
+TPM.boot();
+})();
+</script>
+<script>
 (function(){
 'use strict';
 /* ---------- constants ---------- */
@@ -691,7 +833,10 @@ var FYLIST=(function(){var a=[];for(var i=20;i<=60;i++)a.push('FY'+i);return a})
 var STATUS=['草稿','待督導核示','待總督導核示','待區處長核示','執行中','結案待報告','已結案'];
 var APPROVER={'待督導核示':'督導','待總督導核示':'總督導','待區處長核示':'區處長'};
 var NEXT={'待督導核示':'待總督導核示','待總督導核示':'待區處長核示','待區處長核示':'執行中'};
-var KINDS=['受助童','受助家長','社區童','社區居民','社工員','志工(實習生)','督導','講師'];
+var KINDS=['受助童','手足','受助家長','社區童','社區居民','社工員','志工(實習生)','督導','講師'];
+/* 受助家庭 = 受助童 + 手足 + 受助家長;手足不再歸在社區童 */
+var KGROUP={'受助家庭':['受助童','手足','受助家長']};
+function kindGroup(k){return KGROUP['受助家庭'].indexOf(k)>=0?'受助家庭':k}
 var MONTHS=['10月','11月','12月','1月','2月','3月','4月','5月','6月','7月','8月','9月'];
 var SDGS=['SDG1 終結貧窮','SDG2 終結飢餓','SDG3 健康與福祉','SDG4 優質教育','SDG5 性別平等','SDG6 淨水與衛生','SDG7 可負擔能源','SDG8 良好工作與經濟成長','SDG9 產業創新與基礎建設','SDG10 減少不平等','SDG11 永續城鄉','SDG12 責任消費與生產','SDG13 氣候行動','SDG14 水下生態','SDG15 陸域生態','SDG16 和平正義','SDG17 夥伴關係'];
 var COLS=['projects','objectives','audiences','budgets','memos','events','attendances','expenditures','carryovers','resources','feedbacks','staff','poaPlans','poaVersions','participants','budgetVersions'];
@@ -967,6 +1112,7 @@ var ENT={
   {k:'need',l:'需求評估',t:'long',help:'區域問題與服務現況、可行性評估;感覺性、表達性、規範性、比較性需求'},
   {k:'startDate',l:'執行起日',t:'date'},{k:'endDate',l:'執行迄日',t:'date'},
   {k:'place',l:'執行地點/場地',t:'text'},
+  {k:'plannedSessions',l:'預計辦理場次(原始計畫書)',t:'text',help:'依原始計畫書填寫,供督導系統「執行率分析表」比對實際場次。單一月份的方案填數字即可(例如 4,算在計畫月份);跨月份請填「10月:4、11月:3」。'},
   {k:'method',l:'執行方式及內容',t:'long',help:'概述即可,逐場流程請在「活動場次」填寫'},
   {k:'poa',l:'POA 預算(元,備用)',t:'money',help:'年度 POA 由督導在督導系統統一建置並綁定方案;這裡只在方案尚未綁定 POA 時作為備用數字'}]},
   init:function(){return{fy:curFY(),month:MONTHS[0]}},
@@ -1028,7 +1174,7 @@ var ENT={
   save:async function(v,old,pid){
     if(old){var nc=String(v.code).trim().toUpperCase(),oc=old.code;
       await saveDoc('participants',old.id,{kind:v.kind,code:nc,hh:(v.hh||'').trim(),note:v.note||''});
-      if(nc!==oc){var at=kids('attendances',pid);for(var i=0;i<at.length;i++){var r=at[i].roster||[];if(r.indexOf(oc)>=0)await saveDoc('attendances',at[i].id,{roster:r.map(function(c){return c===oc?nc:c})})}}
+      if(nc!==oc||v.kind!==old.kind)await partReassign(pid,oc,nc,old.kind,v.kind,(v.hh||'').trim());
       return}
     var mo=0;kids('participants',pid).forEach(function(x){mo=Math.max(mo,x.order||0)});
     for(var j=0;j<v.codes.length;j++)await saveDoc('participants',null,{projectId:pid,kind:v.kind,code:v.codes[j],hh:(v.hh||'').trim(),note:v.note||'',order:++mo});
@@ -1050,9 +1196,10 @@ var ENT={
   {k:'amount',l:'保留/回存金額(元)',t:'money',req:1},
   {k:'reason',l:'原因說明',t:'long',req:1},
   {k:'status',l:'狀態',t:'select',opts:['保留中','已解除'],help:'動支或確定不再保留時改為「已解除」,金額即回到可用餘額'},
-  {k:'resolvedNote',l:'解除說明',t:'text'}]},
+  {k:'resolvedNote',l:'解除說明(用畢情形)',t:'text',help:'例如:11/20 已用於期末成果展,核銷單據 No.123'},
+  {k:'resolvedDate',l:'用畢/解除日期',t:'date',help:'狀態改為「已解除」時自動帶入今天,可自行修改;督導系統的執行率分析表「用畢/確認」會顯示這個日期。'}]},
   init:function(){var m=(new Date().getMonth()+1)+'月';return{status:'保留中',fromMonth:MONTHS.indexOf(m)>=0?m:MONTHS[0]}},
-  before:function(v){if(v.status==='已解除'&&!v.resolvedAt)v.resolvedAt=Date.now();if(v.status==='保留中')v.resolvedAt=null;return v},
+  before:function(v){if(v.status==='已解除'&&!v.resolvedAt)v.resolvedAt=Date.now();if(v.status==='已解除'&&!v.resolvedDate)v.resolvedDate=today();if(v.status==='保留中'){v.resolvedAt=null;v.resolvedDate=''}return v},
   validate:function(v,old,pid){
     var bd=v.budgetId?S.budgets.get(v.budgetId):null;
     if(bd)v.fromMonth=bd.month;
@@ -1270,6 +1417,27 @@ function budgetTab(p,c){
 }
 function hhList(pid){var m={};kids('participants',pid).forEach(function(x){if(!x.hh)return;m[x.hh]=(m[x.hh]||0)+1});return Object.keys(m).sort().map(function(h){return{code:h,n:m[h]}})}
 function partsSorted(pid){return kids('participants',pid).sort(function(a,b){return(a.order||0)-(b.order||0)||(a.createdAt||0)-(b.createdAt||0)})}
+/* 參與者改編號或改「對象」時,同步調整出席紀錄(改對象會把出席從原對象移到新對象) */
+async function partReassign(pid,oc,nc,ok,nk,hh){
+  var at=kids('attendances',pid),hm={};kids('participants',pid).forEach(function(x){hm[String(x.code).toUpperCase()]=x.hh||''});hm[String(nc).toUpperCase()]=hh||'';
+  var hhOf=function(r){var o={};r.forEach(function(c){var h=hm[String(c).toUpperCase()];if(h&&h!=='-')o[h]=1});return Object.keys(o)};
+  for(var i=0;i<at.length;i++){var a=at[i],r=a.roster||[];if(r.indexOf(oc)<0)continue;
+    if(a.kind!==ok||nk===ok){await saveDoc('attendances',a.id,{roster:r.map(function(c){return c===oc?nc:c})});continue}
+    var nr=r.filter(function(c){return c!==oc});
+    if(nr.length)await saveDoc('attendances',a.id,{roster:nr,hhRoster:hhOf(nr),times:nr.length,hhTimes:hhOf(nr).length});else await delDoc('attendances',a.id);
+    var tg=at.filter(function(b){return b.eventId===a.eventId&&b.kind===nk})[0];
+    if(tg){var tr=(tg.roster||[]).slice(),manual=!tr.length;if(tr.indexOf(nc)<0)tr.push(nc);await saveDoc('attendances',tg.id,{roster:tr,hhRoster:hhOf(tr),times:manual?(Number(tg.times)||0)+1:tr.length,hhTimes:hhOf(tr).length})}
+    else await saveDoc('attendances',null,{projectId:pid,eventId:a.eventId,kind:nk,roster:[nc],hhRoster:hhOf([nc]),times:1,hhTimes:hhOf([nc]).length})}}
+function rkOpen(){
+  var ps=partsSorted(V.pid);if(!ps.length){toast('尚未建立名冊');return}
+  document.getElementById('layer').innerHTML='<div class="ov"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><header id="mt">批次改對象(例如把手足從社區童分出來)</header><div style="padding:1rem 1.1rem;display:grid;gap:.8rem"><div class="note info" style="margin:0">勾選要改的參與者,系統會同步把他們已登記的出席紀錄移到新的對象。</div><div class="fld"><label for="rkk">改成</label><select id="rkk">'+KINDS.map(function(k){return'<option'+(k==='手足'?' selected':'')+'>'+esc(k)+'</option>'}).join('')+'</select></div><div class="multi" id="rkl">'+ps.map(function(x){return'<label><input type="checkbox" value="'+esc(x.id)+'">'+esc(x.code)+'｜'+esc(x.kind)+(x.note?'｜'+esc(x.note):'')+'</label>'}).join('')+'</div><div class="err" id="rkerr" role="alert"></div><div class="foot"><button type="button" class="btn" data-a="mclose">取消</button><button type="button" class="btn pri" data-a="rkSave" id="rksave">儲存</button></div></div></div></div>';
+  modalOpen=true}
+async function rkSave(){
+  var nk=document.getElementById('rkk').value,ids=[];document.querySelectorAll('#rkl input:checked').forEach(function(i){ids.push(i.value)});
+  var err=document.getElementById('rkerr');if(!ids.length){err.textContent='請至少勾選一位。';return}
+  var b=document.getElementById('rksave');b.disabled=true;var n=0;
+  try{for(var i=0;i<ids.length;i++){var x=S.participants.get(ids[i]);if(!x||x.kind===nk)continue;var ok=x.kind;await saveDoc('participants',x.id,{kind:nk});await partReassign(V.pid,x.code,x.code,ok,nk,x.hh||'');n++}
+    closeModal();toast('已將 '+n+' 位改為「'+nk+'」');sched()}catch(e){b.disabled=false;err.textContent='儲存失敗,請再試一次。'}}
 function partStats(pid){var evs={},last={},tot={};kids('attendances',pid).forEach(function(a){tot[a.eventId]=1;var e=S.events.get(a.eventId);(a.roster||[]).forEach(function(cd){(evs[cd]=evs[cd]||{})[a.eventId]=1;if(e&&e.date&&(!last[cd]||e.date>last[cd]))last[cd]=e.date})});return{evs:evs,last:last,N:Object.keys(tot).length}}
 function phU(x){return typeof x==='string'?x:(x&&x.u)||''}
 function phC(x){return typeof x==='string'?'':(x&&x.c)||''}
@@ -1307,7 +1475,7 @@ function eventTab(p,c){
     return'<tr><td class="act" style="text-align:left">'+(canWrite?'<span class="mvb"><button class="btn sm" data-a="pmove" data-id="'+x.id+'" data-dir="-1" aria-label="上移"'+(i===0?' disabled':'')+'>↑</button><button class="btn sm" data-a="pmove" data-id="'+x.id+'" data-dir="1" aria-label="下移"'+(i===ps.length-1?' disabled':'')+'>↓</button></span>':'')+'</td><td><b>'+esc(x.code)+'</b></td><td>'+esc(x.kind)+'</td><td>'+esc(x.hh||'')+'</td><td>'+esc(x.note||'')+'</td><td class="n">'+n+'</td><td class="n">'+(ST.N?r+'%':'—')+'</td><td>'+esc((ST.last[x.code]||'').replace(/-/g,'/'))+'</td><td class="act">'+rowBtns('participant',x.id)+'</td></tr>'});
   var hi=0,mid=0,lo=0,zero=0;ps.forEach(function(x){var n=Object.keys(ST.evs[x.code]||{}).length,r=ST.N?n/ST.N:0;if(!n)zero++;else if(r>=.8)hi++;else if(r>=.4)mid++;else lo++});
   var summary=ps.length&&ST.N?'<div class="note info" style="margin:.6rem .9rem">出席分析(已登記出席的 '+ST.N+' 場):名冊 '+ps.length+' 人、'+hhList(p.id).length+' 戶。參與率 80% 以上 <b>'+hi+'</b> 人、40–79% <b>'+mid+'</b> 人、40% 以下 <b>'+lo+'</b> 人、尚未出席 <b>'+zero+'</b> 人。</div>':'';
-  var roster=sec('參與者名冊與出席分析',(canWrite?'<button class="btn sm" data-a="rosterSort">依編號重排</button>':'')+impBtn('participant')+addBtn('participant','新增參與者'),
+  var roster=sec('參與者名冊與出席分析',(canWrite?'<button class="btn sm" data-a="rosterSort">依編號重排</button><button class="btn sm" data-a="rkOpen">批次改對象</button>':'')+impBtn('participant')+addBtn('participant','新增參與者'),
     summary+table(['順序','編號','對象','家庭代號(選填)','備註','#參與場次','#參與率','最近出席',''],prow,'','尚未建立名冊。個案填個案編號,手足、社區童填去姓氏的名,可一次貼上多位;用 ↑↓ 調整順序。')
     +'<p class="hint" style="padding:.5rem .9rem">編號/稱呼由社工自行填寫(個案用個案編號;手足、社區童用去姓氏的名),請勿填完整姓名、身分證字號或聯絡方式。順序可用 ↑↓ 調整,出席登記時依這個順序列出。</p>',1);
   var evSec=sec('活動場次與人次追蹤',impBtn('event')+addBtn('event','新增場次'),evs.length?evs.join(''):'<p class="hint">尚未排定活動場次。同類型的場次可在新增後用「複製」一次建立多場。</p>',evs.length?1:0);
@@ -1360,7 +1528,7 @@ function expTab(p,c){
   var cr=groups.map(function(g){var act=g.items.filter(isActive);
     return'<tr><th colspan="8" style="text-align:left;background:var(--accent-soft);color:var(--fg)">'+(g.m?esc(monthFull(p.id,g.m))+' 保留申請':'未指定月份')+'　保留中小計 $'+money(sum(act,'amount'))+(g.items.length>act.length?'(累計 $'+money(sum(g.items,'amount'))+')':'')+'</th></tr>'
      +by(g.items,'createdAt').map(function(x){var b=S.budgets.get(x.budgetId),a=isActive(x);
-       return'<tr><td>'+esc(b?(b.cat?b.cat+'｜':'')+b.month+' '+b.item:monthFull(x.projectId,fm(x))+' 計畫書經費剩餘')+'</td><td class="n">'+money(x.amount)+'</td><td>'+esc(monthFull(x.projectId,x.toMonth))+'</td><td><span class="pill '+(a?(isDue(x)?'bad':'wait'):'draft')+'">'+(a?(isDue(x)?'保留中・已到期':'保留中'):'已解除')+'</span></td><td class="rest">'+esc(x.reason)+'</td><td>'+fdate(x.createdAt)+'</td><td>'+(a?'':fdate(x.resolvedAt)+' '+esc(x.resolvedNote||''))+'</td><td class="act">'+(canWrite&&a?'<button class="btn sm" data-a="release" data-id="'+x.id+'">解除保留</button> ':'')+rowBtns('carryover',x.id)+'</td></tr>'}).join('')}).join('');
+       return'<tr><td>'+esc(b?(b.cat?b.cat+'｜':'')+b.month+' '+b.item:monthFull(x.projectId,fm(x))+' 計畫書經費剩餘')+'</td><td class="n">'+money(x.amount)+'</td><td>'+esc(monthFull(x.projectId,x.toMonth))+'</td><td><span class="pill '+(a?(isDue(x)?'bad':'wait'):'draft')+'">'+(a?(isDue(x)?'保留中・已到期':'保留中'):'已解除')+'</span></td><td class="rest">'+esc(x.reason)+'</td><td>'+fdate(x.createdAt)+'</td><td>'+(a?'':(x.resolvedDate?esc(x.resolvedDate.replace(/-/g,'/')):fdate(x.resolvedAt))+' '+esc(x.resolvedNote||''))+'</td><td class="act">'+(canWrite&&a?'<button class="btn sm" data-a="release" data-id="'+x.id+'">解除保留</button> ':'')+rowBtns('carryover',x.id)+'</td></tr>'}).join('')}).join('');
   var s1=sec('經費實際核銷(依核銷日期的月份分組)',(canWrite?'<button class="btn sm" data-a="expImport">匯入核銷明細</button>':'')+'<button class="btn sm" data-a="expExport">匯出核銷明細表</button>'+addBtn('expenditure','新增核銷'),table(['核銷日期','扣抵項目','場次','#金額','憑證號','會計科目','差異說明',''],rows,
     '<tr><td colspan="3">已核銷合計</td><td class="n">'+money(c.spent)+'</td><td colspan="4">'+(kids('expenditures',p.id).some(function(x){return!x.budgetId})?'含未列入預算的新增項目 $'+money(sum(kids('expenditures',p.id).filter(function(x){return!x.budgetId}),'amount')):'')+'</td></tr>','尚無核銷紀錄'),1);
   var s2=sec('經費保留/展延單(依保留所屬月份)',addBtn('carryover','新增保留/展延'),cr?'<div class="tw"><table><thead><tr><th>保留內容</th><th class="n">金額</th><th>延至</th><th>狀態</th><th>原因說明</th><th>建立日</th><th>解除</th><th></th></tr></thead><tbody>'+cr+'</tbody><tfoot><tr><td>保留中總計(方案層標記)</td><td class="n">'+money(c.held)+'</td><td colspan="6"></td></tr></tfoot></table></div>':'<p class="hint" style="padding:.8rem .9rem">尚無保留或展延。申請時選擇是哪個月份的計畫書經費剩餘、要延到哪個月,填金額與原因即可。</p>',1);
@@ -1815,7 +1983,7 @@ async function poaSave(){
 
 
 /* ---------- CSV import ---------- */
-var IMP={"project": {"label": "方案(計畫書基本資料)", "file": "匯入範本_方案.csv", "cols": [{"h": "事工編碼", "k": "code", "t": "text", "req": 1}, {"h": "方案名稱", "k": "name", "t": "text", "req": 1}, {"h": "執行中心", "k": "center", "t": "text", "req": 1}, {"h": "年度", "k": "fy", "t": "sel", "opts": "FYS", "def": "FY27"}, {"h": "計畫月份", "k": "month", "t": "sel", "req": 1, "opts": "MONTHS"}, {"h": "依據SDGs", "k": "sdgs", "t": "sdg"}, {"h": "CWBO", "k": "cwbo", "t": "list"}, {"h": "服務策略", "k": "strategy", "t": "list"}, {"h": "需求評估", "k": "need", "t": "text"}, {"h": "執行起日", "k": "startDate", "t": "date"}, {"h": "執行迄日", "k": "endDate", "t": "date"}, {"h": "執行地點", "k": "place", "t": "text"}, {"h": "執行方式及內容", "k": "method", "t": "text"}, {"h": "POA預算(備用)", "k": "poa", "t": "num"}], "sample": [["FY27-001", "週末籃球營", "OO中心", "FY27", "11月", "SDG3、SDG4", "兒童享有健康的生活", "運動與品格教育", "社區兒童缺乏安全的運動空間", "2026-11-01", "2026-11-30", "中心活動室", "分組教學、技巧練習與分組賽", "12000"]], "tips": "多個 SDGs、CWBO、服務策略請用「、」分隔。SDGs 可寫 SDG4、4 或完整名稱。年度為 10 月至隔年 9 月(FY26 = 2025/10–2026/09;FY27 = 2026/10–2027/09)。計畫月份是方案「開始執行」的月份;有填執行起日時,以起日的月份為準,且起日必須落在該年度內。"}, "objective": {"label": "活動目標與評估方法", "file": "匯入範本_活動目標.csv", "cols": [{"h": "序號", "k": "no", "t": "num"}, {"h": "活動目標", "k": "text", "t": "text", "req": 1}, {"h": "評估指標", "k": "indicator", "t": "text"}, {"h": "評估工具", "k": "tool", "t": "text"}, {"h": "頻率", "k": "freq", "t": "text"}], "sample": [["1", "在一個月內讓 80% 的成員學會三步上籃", "達成率 80%", "技巧檢核表", "每次活動"]], "tips": "序號留空會依順序自動編號。"}, "audience": {"label": "參與對象(預期人數)", "file": "匯入範本_參與對象.csv", "cols": [{"h": "對象", "k": "kind", "t": "sel", "req": 1, "opts": "KINDS"}, {"h": "預期人數", "k": "expPeople", "t": "num"}, {"h": "預期人次", "k": "expTimes", "t": "num"}], "sample": [["受助童", "20", "60"], ["社工員", "2", "6"]], "tips": "對象必須是:受助童、受助家長、社區童、社區居民、社工員、志工(實習生)、督導、講師。預期人次留空時以預期人數計。"}, "budget": {"label": "經費預算明細", "file": "匯入範本_預算.csv", "cols": [{"h": "經費類別", "k": "cat", "t": "text"}, {"h": "月份", "k": "month", "t": "sel", "req": 1, "opts": "MONTHS"}, {"h": "項次", "k": "no", "t": "num"}, {"h": "項目", "k": "item", "t": "text", "req": 1}, {"h": "單價", "k": "price", "t": "num", "req": 1}, {"h": "數量", "k": "qty", "t": "num", "req": 1}, {"h": "單位", "k": "unit", "t": "text"}, {"h": "說明", "k": "note", "t": "text"}], "sample": [["講座/授課鐘點費", "11月", "1", "講師費", "1000", "6", "小時", ""], ["膳食費", "11月", "2", "點心與飲水", "60", "100", "份", ""]], "tips": "總價由單價 × 數量自動計算。經費類別請與機構科目名稱一致,成果報告會依類別分組。月份可寫 11月 或 11。"}, "event": {"label": "活動場次", "file": "匯入範本_活動場次.csv", "cols": [{"h": "日期", "k": "date", "t": "date", "req": 1}, {"h": "結束日期", "k": "endDate", "t": "date"}, {"h": "開始時間", "k": "start", "t": "time"}, {"h": "結束時間", "k": "end", "t": "time"}, {"h": "活動名稱", "k": "name", "t": "text", "req": 1}, {"h": "預計人數", "k": "plannedPeople", "t": "num"}, {"h": "活動內容", "k": "content", "t": "text"}, {"h": "負責人員", "k": "owner", "t": "text"}, {"h": "地點", "k": "place", "t": "text"}, {"h": "備註", "k": "note", "t": "text"}], "sample": [["2026-11-07", "2026-11-09", "14:00", "16:00", "基礎運球與三步上籃", "20", "暖身、運球、三步上籃分組練習", "王小明", "中心活動室", ""], ["2026-11-14", "", "14:00", "16:00", "分組賽", "20", "分組對抗賽", "王小明", "中心活動室", ""]], "tips": "日期格式 2026-11-07。時間格式 14:00。「結束日期」選填,多日活動(營隊)才填。"}, "participant": {"label": "參與者名冊", "file": "匯入範本_參與者名冊.csv", "cols": [{"h": "對象", "k": "kind", "t": "sel", "req": 1, "opts": "KINDS"}, {"h": "編號", "k": "code", "t": "text", "req": 1}, {"h": "家庭代號", "k": "hh", "t": "text"}, {"h": "備註", "k": "note", "t": "text"}], "sample": [["受助童", "C10231", "F01", ""], ["受助童", "小明", "F01", "C10231 的手足"], ["社區童", "小華", "", ""]], "tips": "每一列一位參與者。「編號」:個案填個案編號;手足、社區童填去姓氏的名。「家庭代號」選填,同一家庭填相同代號可統計戶數。請勿填完整姓名。"}};
+var IMP={"project": {"label": "方案(計畫書基本資料)", "file": "匯入範本_方案.csv", "cols": [{"h": "事工編碼", "k": "code", "t": "text", "req": 1}, {"h": "方案名稱", "k": "name", "t": "text", "req": 1}, {"h": "執行中心", "k": "center", "t": "text", "req": 1}, {"h": "年度", "k": "fy", "t": "sel", "opts": "FYS", "def": "FY27"}, {"h": "計畫月份", "k": "month", "t": "sel", "req": 1, "opts": "MONTHS"}, {"h": "依據SDGs", "k": "sdgs", "t": "sdg"}, {"h": "CWBO", "k": "cwbo", "t": "list"}, {"h": "服務策略", "k": "strategy", "t": "list"}, {"h": "需求評估", "k": "need", "t": "text"}, {"h": "執行起日", "k": "startDate", "t": "date"}, {"h": "執行迄日", "k": "endDate", "t": "date"}, {"h": "執行地點", "k": "place", "t": "text"}, {"h": "執行方式及內容", "k": "method", "t": "text"}, {"h": "POA預算(備用)", "k": "poa", "t": "num"}, {"h": "預計場次", "k": "plannedSessions", "t": "text"}], "sample": [["FY27-001", "週末籃球營", "OO中心", "FY27", "11月", "SDG3、SDG4", "兒童享有健康的生活", "運動與品格教育", "社區兒童缺乏安全的運動空間", "2026-11-01", "2026-11-30", "中心活動室", "分組教學、技巧練習與分組賽", "12000", "4"]], "tips": "多個 SDGs、CWBO、服務策略請用「、」分隔。SDGs 可寫 SDG4、4 或完整名稱。年度為 10 月至隔年 9 月(FY26 = 2025/10–2026/09;FY27 = 2026/10–2027/09)。預計場次填原始計畫書的場次:填「4」算在計畫月份,跨月份請填「10月:4、11月:3」。計畫月份是方案「開始執行」的月份;有填執行起日時,以起日的月份為準,且起日必須落在該年度內。"}, "objective": {"label": "活動目標與評估方法", "file": "匯入範本_活動目標.csv", "cols": [{"h": "序號", "k": "no", "t": "num"}, {"h": "活動目標", "k": "text", "t": "text", "req": 1}, {"h": "評估指標", "k": "indicator", "t": "text"}, {"h": "評估工具", "k": "tool", "t": "text"}, {"h": "頻率", "k": "freq", "t": "text"}], "sample": [["1", "在一個月內讓 80% 的成員學會三步上籃", "達成率 80%", "技巧檢核表", "每次活動"]], "tips": "序號留空會依順序自動編號。"}, "audience": {"label": "參與對象(預期人數)", "file": "匯入範本_參與對象.csv", "cols": [{"h": "對象", "k": "kind", "t": "sel", "req": 1, "opts": "KINDS"}, {"h": "預期人數", "k": "expPeople", "t": "num"}, {"h": "預期人次", "k": "expTimes", "t": "num"}], "sample": [["受助童", "20", "60"], ["社工員", "2", "6"]], "tips": "對象必須是:受助童、手足、受助家長、社區童、社區居民、社工員、志工(實習生)、督導、講師(受助童、手足、受助家長屬於「受助家庭」)。預期人次留空時以預期人數計。"}, "budget": {"label": "經費預算明細", "file": "匯入範本_預算.csv", "cols": [{"h": "經費類別", "k": "cat", "t": "text"}, {"h": "月份", "k": "month", "t": "sel", "req": 1, "opts": "MONTHS"}, {"h": "項次", "k": "no", "t": "num"}, {"h": "項目", "k": "item", "t": "text", "req": 1}, {"h": "單價", "k": "price", "t": "num", "req": 1}, {"h": "數量", "k": "qty", "t": "num", "req": 1}, {"h": "單位", "k": "unit", "t": "text"}, {"h": "說明", "k": "note", "t": "text"}], "sample": [["講座/授課鐘點費", "11月", "1", "講師費", "1000", "6", "小時", ""], ["膳食費", "11月", "2", "點心與飲水", "60", "100", "份", ""]], "tips": "總價由單價 × 數量自動計算。經費類別請與機構科目名稱一致,成果報告會依類別分組。月份可寫 11月 或 11。"}, "event": {"label": "活動場次", "file": "匯入範本_活動場次.csv", "cols": [{"h": "日期", "k": "date", "t": "date", "req": 1}, {"h": "結束日期", "k": "endDate", "t": "date"}, {"h": "開始時間", "k": "start", "t": "time"}, {"h": "結束時間", "k": "end", "t": "time"}, {"h": "活動名稱", "k": "name", "t": "text", "req": 1}, {"h": "預計人數", "k": "plannedPeople", "t": "num"}, {"h": "活動內容", "k": "content", "t": "text"}, {"h": "負責人員", "k": "owner", "t": "text"}, {"h": "地點", "k": "place", "t": "text"}, {"h": "備註", "k": "note", "t": "text"}], "sample": [["2026-11-07", "2026-11-09", "14:00", "16:00", "基礎運球與三步上籃", "20", "暖身、運球、三步上籃分組練習", "王小明", "中心活動室", ""], ["2026-11-14", "", "14:00", "16:00", "分組賽", "20", "分組對抗賽", "王小明", "中心活動室", ""]], "tips": "日期格式 2026-11-07。時間格式 14:00。「結束日期」選填,多日活動(營隊)才填。"}, "participant": {"label": "參與者名冊", "file": "匯入範本_參與者名冊.csv", "cols": [{"h": "對象", "k": "kind", "t": "sel", "req": 1, "opts": "KINDS"}, {"h": "編號", "k": "code", "t": "text", "req": 1}, {"h": "家庭代號", "k": "hh", "t": "text"}, {"h": "備註", "k": "note", "t": "text"}], "sample": [["受助童", "C10231", "F01", ""], ["手足", "小明", "F01", "C10231 的手足"], ["社區童", "小華", "", ""]], "tips": "每一列一位參與者。「對象」:個案填「受助童」,其手足填「手足」,家長填「受助家長」(以上都屬受助家庭),社區參與的孩子填「社區童」。「編號」:個案填個案編號;手足、社區童填去姓氏的名。「家庭代號」選填,同一家庭填相同代號可統計戶數。請勿填完整姓名。"}};
 var FYS=FYLIST;IMP.project.cols.forEach(function(c){if(c.k==='fy')c['def']=curFY()});
 function optsOf(n){return n==='KINDS'?KINDS:n==='MONTHS'?MONTHS:n==='FYS'?FYS:null}
 function csvEsc(v){v=String(v==null?'':v);return/[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}
@@ -2329,7 +2497,7 @@ var A={
  qsave:function(){qSave()},
  qundo:function(d){qUndo(d.id)},
  profile:function(){var cur=S.staff.get(uid)||{};openForm('profile',null,{id:uid,name:myName(),role:cur.role||'社工'})},
- release:async function(d){var x=S.carryovers.get(d.id);if(!x)return;var r=await ask('解除這筆保留(動支或不再保留),金額回到可用餘額。','解除保留',true);if(!r)return;await saveDoc('carryovers',x.id,{status:'已解除',resolvedAt:Date.now(),resolvedNote:r.note});toast('已解除保留')},
+ release:async function(d){var x=S.carryovers.get(d.id);if(!x)return;var r=await ask('解除這筆保留(動支或不再保留),金額回到可用餘額。','解除保留',true);if(!r)return;await saveDoc('carryovers',x.id,{status:'已解除',resolvedAt:Date.now(),resolvedDate:today(),resolvedNote:r.note});toast('已解除保留')},
  poaver:function(d){V.ver=d.id;sched()},
  poametric:function(d){V.metric=d.v;sched()},
  poaplan:function(d){V.planId=d.id;V.ver=null;sched()},
@@ -2455,6 +2623,8 @@ document.addEventListener('change',async function(e){
   if(ds.nophoto!==undefined){var pn=window.__ph;if(pn){try{await saveDoc('events',pn.id,{noPhoto:!!e.target.checked});var pm2=document.getElementById('phmsg');if(pm2)pm2.textContent=e.target.checked?'已設定:本場次無須上傳照片':'已取消「無須上傳照片」'}catch(x){toast('儲存失敗')}}return}
   if(ds.phfile!==undefined){await evPhotoAdd([].slice.call(e.target.files));return}
   if(ds.poafile!==undefined){var pf=e.target.files[0];if(pf)await poaFile(pf);e.target.value='';return}
+  if(ds.thtpl!==undefined){var tt=TH_TPL.filter(function(x){return x.id===e.target.value})[0];if(tt){THM.txt=JSON.stringify(tt,null,2);THM.imperr='';THM.impok='已載入範本「'+tt.name+'」,可修改後按「驗證並匯入」。'}sched();return}
+  if(ds.thfile!==undefined){var tf=e.target.files[0];if(tf){try{THM.txt=await tf.text();THM.imperr='';THM.impok=''}catch(x){THM.imperr='無法讀取檔案'}sched()}return}
   if(ds.bookfile!==undefined){var f=e.target.files[0];if(f)await bookFile(f);return}
   if(ds.expfile!==undefined){var f2=e.target.files[0];if(f2)await expFile(f2);return}
   if(ds.expmap!==undefined){var xs=window.__exp,xn=Number(ds.expmap);xs.choice[xn]=e.target.value;if(xs.items[xn])xs.items[xn].bid=e.target.value;return}
@@ -2472,8 +2642,9 @@ async function secLoad(){if(SEC.loading)return;SEC.loading=true;SEC.err='';sched
   var need=(SEC.items||[]).filter(function(x){return x.hasImg&&!SEC.imgs[x.id]});for(var i=0;i<need.length;i++){try{SEC.imgs[need[i].id]=await window.__fun.img(need[i].id);sched()}catch(e){}}}
 function supSec(){
   if(!SEC.items&&!SEC.loading&&!SEC.err)setTimeout(secLoad,0);
-  var ss=SV.secsub==='fun'?'fun':'notice',sw='<div class="seg nosp" role="group" aria-label="設定項目" style="margin-bottom:.8rem"><button data-a="secsub" data-v="notice" aria-pressed="'+(ss==='notice')+'">📢 登入公告</button><button data-a="secsub" data-v="fun" aria-pressed="'+(ss==='fun')+'">🌿 小驚喜</button></div>';
+  var ss=SV.secsub==='fun'||SV.secsub==='theme'?SV.secsub:'notice',sw='<div class="seg nosp" role="group" aria-label="設定項目" style="margin-bottom:.8rem"><button data-a="secsub" data-v="notice" aria-pressed="'+(ss==='notice')+'">📢 登入公告</button><button data-a="secsub" data-v="fun" aria-pressed="'+(ss==='fun')+'">🌿 小驚喜</button><button data-a="secsub" data-v="theme" aria-pressed="'+(ss==='theme')+'">🎄 節期主題</button></div>';
   if(ss==='notice')return sw+supNotice();
+  if(ss==='theme')return sw+supTheme();
   var td=today(),FI=(SEC.items||[]).filter(function(x){return!isNoticeItem(x)}),h=sw+'<div class="note info">這裡設定的內容會顯示在<b>登入畫面右側的「今日小驚喜」</b>:每次開啟登入頁隨機挑一則(盡量與上次不同)。可放文字與照片、設定到期日,也可暫時停用。登入前的畫面所有人都看得到,請勿放入個資,照片請使用自己拍攝或已取得授權的內容,並避免出現兒童可辨識的面孔。</div>'
    +'<div class="bar nosp"><span class="rem">'+(SEC.loading?'載入中…':SEC.items?'共 '+FI.length+' 則':'')+'</span><span class="actions"><button class="btn sm" data-a="secRefresh">↻ 重新載入</button><button class="btn pri sm" data-a="secNew">＋ 新增小驚喜</button></span></div>';
   if(SEC.err)h+='<div class="note bad" role="alert">'+esc(SEC.err)+'(若顯示「雲端程式尚未更新」,請把 fun_addon.gs 貼進 Apps Script 並重新部署)</div>';
@@ -2484,6 +2655,70 @@ function supSec(){
     return'<tr><td style="width:6rem">'+(SEC.imgs[x.id]?'<img class="thumb" src="'+esc(SEC.imgs[x.id])+'" alt="">':x.hasImg?'<span class="rem">載入中…</span>':'<span style="font-size:2rem">'+esc(x.emoji||'🌱')+'</span>')+'</td><td><b>'+esc(x.title||'(無標題)')+'</b><div class="rem rest">'+esc(String(x.text||'').slice(0,120))+'</div></td><td>'+esc(x.until||'—')+'</td><td>'+st+'</td><td class="act"><button class="btn sm" data-a="secEdit" data-id="'+esc(x.id)+'">編輯</button> <button class="btn sm" data-a="secToggle" data-id="'+esc(x.id)+'">'+(x.on===false?'啟用':'停用')+'</button> <button class="btn sm bad" data-a="secDel" data-id="'+esc(x.id)+'">刪除</button></td></tr>'}).join('')+'</tbody></table></div>'}
 function isNoticeItem(n){return!!n&&typeof n.credit==='string'&&n.credit.indexOf('§N|')===0}
 function noticeMetaA(n){var a=String(n.credit||'').split('|');return{date:a[1]||'',t:Number(a[2])||0}}
+/* ----- 秘 → 節期主題 ----- */
+var THM={cfg:null,loading:false,err:'',imperr:'',impok:'',txt:'',busy:false,edit:null};
+var TH_SAMPLE={id:'xmas_2026',name:'聖誕暖冬特別版',brandPrefix:'🎄 ',themeColor:'#b8292f',cssVars:{light:{'--bg':'#f6f8f6','--surface':'#ffffff','--fg':'#18261e','--muted':'#52665a','--line':'#d4e0d8','--accent':'#b8292f','--accent-fg':'#ffffff','--accent-soft':'#fae6e7','--ok':'#1b6b43','--ok-bg':'#dcf0e4','--warn':'#9a6700','--warn-bg':'#fdf1d6','--field':'#fbfdfb'},dark:{'--bg':'#0c1712','--surface':'#13241c','--fg':'#e6efe9','--muted':'#8fa698','--line':'#243b30','--accent':'#e04f55','--accent-fg':'#ffffff','--accent-soft':'#3b191c','--field':'#0f1d16'}},particles:{enabled:true,count:55,shapes:['❄','❅','•','✦'],colors:['#b3d9f2','#ffd54f','#ffcdd2'],minSize:8,maxSize:18,speedY:[0.6,1.8],speedX:[-0.4,0.4],sway:true},cornerDecor:{enabled:true,position:'bottom-right',items:[{icon:'🎁',anim:'bounce',size:24,delay:'0.2s'},{icon:'🎄',anim:'sway-glow',size:46,delay:'0s'},{icon:'🧸',anim:'bounce',size:20,delay:'0.8s'}]}};
+var TH_TPL=[{"id":"xmas_2026","name":"聖誕暖冬特別版","brandPrefix":"🎄 ","themeColor":"#b8292f","cssVars":{"light":{"--bg":"#f6f8f6","--surface":"#ffffff","--fg":"#18261e","--muted":"#52665a","--line":"#d4e0d8","--accent":"#b8292f","--accent-fg":"#ffffff","--accent-soft":"#fae6e7","--ok":"#1b6b43","--ok-bg":"#dcf0e4","--warn":"#9a6700","--warn-bg":"#fdf1d6","--field":"#fbfdfb"},"dark":{"--bg":"#0c1712","--surface":"#13241c","--fg":"#e6efe9","--muted":"#8fa698","--line":"#243b30","--accent":"#e04f55","--accent-fg":"#ffffff","--accent-soft":"#3b191c","--field":"#0f1d16"}},"particles":{"enabled":true,"count":55,"shapes":["❄","❅","•","✦"],"colors":["#b3d9f2","#ffd54f","#ffcdd2"],"minSize":8,"maxSize":18,"speedY":[0.6,1.8],"speedX":[-0.4,0.4],"sway":true},"cornerDecor":{"enabled":true,"position":"bottom-right","items":[{"icon":"🎁","anim":"bounce","size":24,"delay":"0.2s"},{"icon":"🎄","anim":"sway-glow","size":46,"delay":"0s"},{"icon":"🧸","anim":"bounce","size":20,"delay":"0.8s"}]}},{"id":"newyear_red","name":"新春喜氣","brandPrefix":"🧧 ","themeColor":"#c0262d","cssVars":{"light":{"--bg":"#fbf6f0","--surface":"#ffffff","--fg":"#2b1a14","--muted":"#6b5047","--line":"#ead9cc","--accent":"#b3202a","--accent-fg":"#ffffff","--accent-soft":"#fbe4e2","--ok":"#1b6b43","--ok-bg":"#dcf0e4","--warn":"#8a5a00","--warn-bg":"#fbeccb","--field":"#fffdfa"},"dark":{"--bg":"#1a0f0e","--surface":"#2a1816","--fg":"#f6e9df","--muted":"#b9a093","--line":"#44302b","--accent":"#f0525a","--accent-fg":"#1a0f0e","--accent-soft":"#4a1d1f","--field":"#221412"}},"particles":{"enabled":true,"count":45,"shapes":["✦","•","✿"],"colors":["#ffd54f","#ffb300","#ff8a80"],"minSize":8,"maxSize":16,"speedY":[0.5,1.5],"speedX":[-0.4,0.4],"sway":true},"cornerDecor":{"enabled":true,"position":"bottom-right","items":[{"icon":"🏮","anim":"sway-glow","size":38,"delay":"0s"},{"icon":"🧨","anim":"wiggle","size":26,"delay":"0.6s"}]}},{"id":"midautumn","name":"中秋月圓","brandPrefix":"🌕 ","themeColor":"#8a5a00","cssVars":{"light":{"--bg":"#f7f5ef","--surface":"#ffffff","--fg":"#1f2430","--muted":"#575e6e","--line":"#ddd8c8","--accent":"#8a5a00","--accent-fg":"#ffffff","--accent-soft":"#f7ecd2","--ok":"#1f7a4d","--ok-bg":"#dff2e6","--warn":"#8a5a00","--warn-bg":"#fbeccb","--field":"#fcfbf7"},"dark":{"--bg":"#0d1426","--surface":"#152038","--fg":"#e8ecf5","--muted":"#98a3bd","--line":"#27345a","--accent":"#f2c14e","--accent-fg":"#0d1426","--accent-soft":"#3a3216","--field":"#101a30"}},"particles":{"enabled":true,"count":35,"shapes":["✦","•"],"colors":["#fff3c4","#ffe082","#ffffff"],"minSize":6,"maxSize":14,"speedY":[0.2,0.8],"speedX":[-0.2,0.2],"sway":true},"cornerDecor":{"enabled":true,"position":"bottom-right","items":[{"icon":"🌕","anim":"float","size":40,"delay":"0s"},{"icon":"🥮","anim":"bounce","size":24,"delay":"0.5s"}]}},{"id":"halloween","name":"萬聖夜","brandPrefix":"🎃 ","themeColor":"#c2570c","cssVars":{"light":{"--bg":"#f8f4f0","--surface":"#ffffff","--fg":"#241a2e","--muted":"#5f5069","--line":"#e3d8e8","--accent":"#b34a00","--accent-fg":"#ffffff","--accent-soft":"#fde6d3","--ok":"#1b6b43","--ok-bg":"#dcf0e4","--warn":"#8a5a00","--warn-bg":"#fbeccb","--field":"#fdfbfe"},"dark":{"--bg":"#140f1c","--surface":"#1f1730","--fg":"#efe8f6","--muted":"#a99bbd","--line":"#372a52","--accent":"#ff9a3c","--accent-fg":"#140f1c","--accent-soft":"#40250f","--field":"#1a1328"}},"particles":{"enabled":true,"count":20,"shapes":["🦇","•"],"colors":["#ff9a3c","#b388ff"],"minSize":12,"maxSize":22,"speedY":[0.4,1.2],"speedX":[-0.4,0.4],"sway":true},"cornerDecor":{"enabled":true,"position":"bottom-right","items":[{"icon":"🎃","anim":"bounce","size":36,"delay":"0s"},{"icon":"👻","anim":"float","size":30,"delay":"0.4s"}]}},{"id":"childrens_day","name":"兒童節歡樂","brandPrefix":"🎈 ","themeColor":"#1769c2","cssVars":{"light":{"--bg":"#f4f8fd","--surface":"#ffffff","--fg":"#16263a","--muted":"#4f6178","--line":"#d5e2f1","--accent":"#1769c2","--accent-fg":"#ffffff","--accent-soft":"#dcebfb","--ok":"#1b6b43","--ok-bg":"#dcf0e4","--warn":"#8a5a00","--warn-bg":"#fbeccb","--field":"#fafcff"},"dark":{"--bg":"#0c1624","--surface":"#132338","--fg":"#e5eefa","--muted":"#93a8c4","--line":"#233a58","--accent":"#5aa9ff","--accent-fg":"#06182b","--accent-soft":"#17314f","--field":"#0f1c30"}},"particles":{"enabled":true,"count":40,"shapes":["★","♥","•"],"colors":["#ff8a65","#ffd54f","#81d4fa","#a5d6a7"],"minSize":8,"maxSize":18,"speedY":[0.6,1.8],"speedX":[-0.4,0.4],"sway":true},"cornerDecor":{"enabled":true,"position":"bottom-right","items":[{"icon":"🎈","anim":"float","size":34,"delay":"0s"},{"icon":"🧸","anim":"bounce","size":26,"delay":"0.5s"}]}},{"id":"mothers_day","name":"母親節感恩","brandPrefix":"🌷 ","themeColor":"#b02a62","cssVars":{"light":{"--bg":"#fbf5f7","--surface":"#ffffff","--fg":"#2a1822","--muted":"#6a5160","--line":"#ecd9e2","--accent":"#b02a62","--accent-fg":"#ffffff","--accent-soft":"#f9e0ea","--ok":"#1b6b43","--ok-bg":"#dcf0e4","--warn":"#8a5a00","--warn-bg":"#fbeccb","--field":"#fffbfc"},"dark":{"--bg":"#1a0e14","--surface":"#2a1620","--fg":"#f7e8ef","--muted":"#bb9aaa","--line":"#472a39","--accent":"#f06fa0","--accent-fg":"#1a0e14","--accent-soft":"#4a1b2f","--field":"#221119"}},"particles":{"enabled":true,"count":30,"shapes":["❀","♥"],"colors":["#f8bbd0","#f48fb1","#ffe0b2"],"minSize":8,"maxSize":16,"speedY":[0.4,1.2],"speedX":[-0.4,0.4],"sway":true},"cornerDecor":{"enabled":true,"position":"bottom-right","items":[{"icon":"🌷","anim":"sway-glow","size":34,"delay":"0s"},{"icon":"💐","anim":"bounce","size":28,"delay":"0.5s"}]}},{"id":"summer_cool","name":"夏日清涼","brandPrefix":"🌴 ","themeColor":"#00798c","cssVars":{"light":{"--bg":"#f2f9fa","--surface":"#ffffff","--fg":"#12292e","--muted":"#4a666c","--line":"#cfe4e8","--accent":"#00697a","--accent-fg":"#ffffff","--accent-soft":"#d8f0f4","--ok":"#1b6b43","--ok-bg":"#dcf0e4","--warn":"#8a5a00","--warn-bg":"#fbeccb","--field":"#f9fdfd"},"dark":{"--bg":"#0a1a1d","--surface":"#11282c","--fg":"#e0f1f3","--muted":"#8fb0b5","--line":"#1f3f45","--accent":"#4fd1e0","--accent-fg":"#05282d","--accent-soft":"#12404a","--field":"#0d2125"}},"particles":{"enabled":true,"count":30,"shapes":["•","○"],"colors":["#b3e5fc","#80deea","#ffffff"],"minSize":6,"maxSize":16,"speedY":[0.3,1.0],"speedX":[-0.4,0.4],"sway":true},"cornerDecor":{"enabled":true,"position":"bottom-right","items":[{"icon":"🌴","anim":"sway-glow","size":38,"delay":"0s"},{"icon":"🍉","anim":"bounce","size":24,"delay":"0.6s"}]}},{"id":"my_theme","name":"我的主題(完整欄位範本)","brandPrefix":"","themeColor":"#0b6b7a","cssVars":{"light":{"--bg":"#f4f7f8","--surface":"#ffffff","--fg":"#14252b","--muted":"#566b73","--line":"#d6e0e4","--accent":"#0b6b7a","--accent-fg":"#ffffff","--accent-soft":"#e0f0f3","--ok":"#1f7a4d","--ok-bg":"#dff2e6","--warn":"#8a5a00","--warn-bg":"#fbeccb","--field":"#fbfdfd","--info":"#2f5f9e","--info-bg":"#e1ebf8"},"dark":{"--bg":"#0d1a1e","--surface":"#13252b","--fg":"#e2edf0","--muted":"#93a9b1","--line":"#27393f","--accent":"#5cc4d4","--accent-fg":"#06222a","--accent-soft":"#15373e","--ok":"#78d6a1","--ok-bg":"#16382a","--warn":"#f0cf86","--warn-bg":"#3d3012","--field":"#0f1f24","--info":"#9cc2f2","--info-bg":"#1c3050"}},"particles":{"enabled":false,"count":40,"shapes":["•"],"colors":["#ffffff"],"minSize":8,"maxSize":18,"speedY":[0.6,1.8],"speedX":[-0.4,0.4],"sway":true},"cornerDecor":{"enabled":false,"position":"bottom-right","items":[{"icon":"⭐","anim":"twinkle","size":28,"delay":"0s"}]}}];
+function thClean(cfg){var packs=[],seen={};((cfg&&cfg.packs)||[]).forEach(function(p){var v=window.ThemePackManager.validate(p);if(v.ok&&!seen[v.pack.id]){seen[v.pack.id]=1;packs.push(v.pack)}});return{activeId:cfg&&seen[cfg.activeId]?cfg.activeId:'default',packs:packs}}
+async function thLoad(){if(THM.loading)return;THM.loading=true;THM.err='';sched();try{var r=await window.__theme.admin();THM.cfg=thClean(r.themeConfig);window.ThemePackManager.setAdminConfig(THM.cfg)}catch(e){THM.err=String(e&&e.message||e)}THM.loading=false;sched()}
+async function thSave(cfg){await window.__theme.save({activeId:cfg.activeId,packs:cfg.packs});THM.cfg=cfg;window.ThemePackManager.init(cfg)}
+function thSw(c){return'<span style="display:inline-block;width:1.1rem;height:1.1rem;border-radius:4px;border:1px solid var(--line);background:'+esc(c)+'" title="'+esc(c)+'"></span>'}
+function supTheme(){
+  if(!THM.cfg&&!THM.loading&&!THM.err)setTimeout(thLoad,0);
+  var T=window.ThemePackManager,cfg=THM.cfg||{activeId:'default',packs:[]},pv=T.previewId(),pvp=pv&&pv!=='default'?cfg.packs.filter(function(x){return x.id===pv})[0]:null;
+  var h='<div class="note info">這裡可匯入「節期主題包」(JSON),切換全站配色與全螢幕飄落特效(例如聖誕雪花)。主題只改畫面配色,<b>列印與成果報告(白底黑字)不受影響</b>;只接受系統既有的顏色變數,不會執行任何外部程式。「僅自己預覽」只影響你這個瀏覽器;「套用至全站」後,所有同工重新整理或登入就會套用。使用者的系統若設定「減少動態效果」,特效會自動停用。</div>';
+  if(pv)h+='<div class="note warn" role="status">預覽中:<b>'+esc(pv==='default'?'系統標準風格':pvp?pvp.name:pv)+'</b>(只有你這個瀏覽器看得到,重新整理後恢復為全站主題)　<button class="btn sm" data-a="thClearPv">結束預覽</button></div>';
+  if(THM.err)h+='<div class="note bad" role="alert">'+esc(THM.err)+'(若顯示「雲端程式尚未更新」,請把 theme_addon.gs 貼進 Apps Script 並重新部署)</div>';
+  if(THM.edit){var E=THM.edit,pt=E.particles,cd=E.cornerDecor,rg=function(lab,key,min,max,step,val,unit,attr){return'<label class="thr"><span>'+lab+'</span><input type="range" '+(attr||'data-thr="'+key+'"')+' min="'+min+'" max="'+max+'" step="'+step+'" value="'+val+'"><output>'+val+(unit||'')+'</output></label>'};
+    h+='<section class="sec"><header>特效調整:'+esc((E.brandPrefix||'')+E.name)+'</header><div class="body" style="display:grid;gap:.7rem"><div class="note info" style="margin:0">拖動滑桿時,<b>只有你這個瀏覽器</b>會即時預覽。按「儲存調整」才會寫進這個主題(若它是全站使用中的主題,其他人重新整理後就會看到)。</div>'
+     +'<fieldset style="border:1px solid var(--line);border-radius:8px;padding:.6rem .8rem;display:grid;gap:.5rem"><legend><label><input type="checkbox" data-thchk="pen"'+(pt.enabled?' checked':'')+'> 全螢幕粒子(雪花等)</label></legend>'
+     +rg('數量','count',5,120,1,pt.count,' 個')+rg('最小大小','minSize',4,64,1,pt.minSize,' px')+rg('最大大小','maxSize',4,64,1,pt.maxSize,' px')+'</fieldset>'
+     +'<fieldset style="border:1px solid var(--line);border-radius:8px;padding:.6rem .8rem;display:grid;gap:.5rem"><legend><label><input type="checkbox" data-thchk="cen"'+(cd.enabled?' checked':'')+'> 角落裝飾圖示('+esc(cd.position)+')</label></legend>'
+     +rg('整體大小','scale',50,300,5,Math.round(cd.scale*100),'%')+cd.items.map(function(it,i){return rg('單獨調整 '+esc(it.icon),'',12,96,1,it.size,' px','data-thi="'+i+'"')}).join('')+(cd.items.length?'':'<p class="rem" style="margin:0">這個主題沒有角落圖示。</p>')+'</fieldset>'
+     +'<div class="actions"><button class="btn pri" data-a="thEditSave"'+(THM.busy?' disabled':'')+'>儲存調整</button> <button class="btn" data-a="thEditCancel">取消</button></div></div></section>';}
+  h+='<section class="sec"><header>匯入主題包</header><div class="body" style="display:grid;gap:.6rem"><div class="bar nosp"><label class="btn sm" style="cursor:pointer">選擇 .json 檔<input type="file" accept=".json,application/json" data-thfile hidden></label><button class="btn sm" data-a="thFill">填入「聖誕節暖冬特別版」範例</button><select data-thtpl aria-label="載入主題範本" style="max-width:15rem"><option value="">載入其他範本…</option>'+TH_TPL.map(function(x){return'<option value="'+esc(x.id)+'">'+esc((x.brandPrefix||'')+x.name)+'</option>'}).join('')+'</select></div><p class="rem" style="margin:0">範本載入後會顯示在下方文字框,可直接修改顏色、符號、裝飾再匯入;匯入時請把 id 改成新的,避免覆蓋既有主題。「我的主題」是含全部欄位的空白範本。</p>'
+   +'<textarea data-thtxt rows="9" spellcheck="false" aria-label="主題包 JSON" placeholder="貼上主題包 JSON,或選擇 .json 檔" style="width:100%;font-family:ui-monospace,Consolas,monospace;font-size:.82rem">'+esc(THM.txt)+'</textarea>'
+   +(THM.imperr?'<div class="note bad" role="alert" style="margin:0">'+esc(THM.imperr)+'</div>':'')+(THM.impok?'<div class="note ok" role="status" style="margin:0">'+esc(THM.impok)+'</div>':'')
+   +'<div><button class="btn pri" data-a="thImport"'+(THM.busy?' disabled':'')+'>驗證並匯入</button></div></div></section>';
+  var rows='<tr><td><b>系統標準風格</b></td><td><code>default</code></td><td>'+['#f4f7f8','#ffffff','#0b6b7a','#14252b'].map(thSw).join(' ')+'</td><td class="rem">無</td><td>'+(cfg.activeId==='default'?'<span class="pill run">全站使用中</span>':'')+(pv==='default'?' <span class="pill wait">預覽中</span>':'')+'</td><td class="act"><button class="btn sm" data-a="thPreview" data-id="default">僅自己預覽</button> '+(cfg.activeId==='default'?'':'<button class="btn sm pri" data-a="thApply" data-id="default">套用至全站</button> ')+'<span class="rem">(內建,不可刪除)</span></td></tr>';
+  rows+=cfg.packs.map(function(x){var L=x.cssVars.light,D=x.cssVars.dark,pt=x.particles;
+    var sw=['--bg','--surface','--accent','--fg'].map(function(k){return L[k]?thSw(L[k]):''}).join(' ')+(D['--bg']?' <span class="rem">深</span> '+['--bg','--surface','--accent'].map(function(k){return D[k]?thSw(D[k]):''}).join(' '):'');
+    return'<tr><td><b>'+esc((x.brandPrefix||'')+x.name)+'</b></td><td><code>'+esc(x.id)+'</code></td><td>'+sw+'</td><td>'+(pt.enabled?esc(pt.shapes.join(' '))+'<div class="rem">'+pt.count+' 個</div>':'')+(x.cornerDecor&&x.cornerDecor.enabled&&x.cornerDecor.items.length?'<div>'+esc(x.cornerDecor.items.map(function(i){return i.icon}).join(' '))+' <span class="rem">角落裝飾</span></div>':'')+(!pt.enabled&&!(x.cornerDecor&&x.cornerDecor.enabled&&x.cornerDecor.items.length)?'<span class="rem">無</span>':'')+'</td><td>'+(cfg.activeId===x.id?'<span class="pill run">全站使用中</span>':'')+(pv===x.id?' <span class="pill wait">預覽中</span>':'')+'</td><td class="act"><button class="btn sm" data-a="thPreview" data-id="'+esc(x.id)+'">僅自己預覽</button> '+(cfg.activeId===x.id?'':'<button class="btn sm pri" data-a="thApply" data-id="'+esc(x.id)+'">套用至全站</button> ')+'<button class="btn sm" data-a="thEdit" data-id="'+esc(x.id)+'">調整特效</button> <button class="btn sm" data-a="thCopy" data-id="'+esc(x.id)+'">複製為新主題</button> <button class="btn sm" data-a="thExport" data-id="'+esc(x.id)+'">匯出 JSON</button> <button class="btn sm bad" data-a="thDel" data-id="'+esc(x.id)+'">刪除</button></td></tr>'}).join('');
+  h+='<section class="sec"><header>已安裝主題'+(THM.loading?'(載入中…)':'')+'</header><div class="body flush"><div class="tw"><table><thead><tr><th>名稱</th><th>ID</th><th>色票預覽</th><th>特效</th><th>狀態</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div></div></section>';
+  return h}
+Object.assign(A,{
+  thFill:function(){THM.txt=JSON.stringify(TH_SAMPLE,null,2);THM.imperr='';THM.impok='';sched()},
+  thCopy:function(d){var p=(THM.cfg?THM.cfg.packs:[]).filter(function(x){return x.id===d.id})[0];if(!p)return;THM.txt=JSON.stringify(Object.assign({},p,{id:p.id+'_copy',name:p.name+'(副本)'}),null,2);THM.imperr='';THM.impok='已把「'+p.name+'」複製到上方文字框,修改後按「驗證並匯入」即成為新主題。';sched()},
+  thExport:async function(d){var p=(THM.cfg?THM.cfg.packs:[]).filter(function(x){return x.id===d.id})[0];if(!p)return;try{await downloads.save({filename:p.id+'.json',data:JSON.stringify(p,null,2)});toast('已匯出 '+p.id+'.json')}catch(e){if(e&&e.code!=='declined')toast('匯出失敗')}},
+  thEdit:function(d){var p=(THM.cfg?THM.cfg.packs:[]).filter(function(x){return x.id===d.id})[0];if(!p)return;THM.edit=JSON.parse(JSON.stringify(p));window.ThemePackManager.preview(null);window.ThemePackManager.previewDraft(THM.edit);sched()},
+  thEditCancel:function(){THM.edit=null;window.ThemePackManager.clearPreview();sched()},
+  thEditSave:async function(){var E=THM.edit,v=E&&window.ThemePackManager.validate(E);if(!v||!v.ok){toast(v?v.err:'沒有可儲存的調整');return}var cfg=THM.cfg;THM.busy=true;sched();
+    try{await thSave({activeId:cfg.activeId,packs:cfg.packs.map(function(x){return x.id===v.pack.id?v.pack:x})});THM.edit=null;window.ThemePackManager.clearPreview();toast('已儲存特效調整')}catch(e){toast(String(e&&e.message||e))}THM.busy=false;sched()},
+  thClearPv:function(){window.ThemePackManager.clearPreview();sched()},
+  thPreview:function(d){window.ThemePackManager.preview(d.id);toast('已在你的瀏覽器預覽(不影響其他人)');sched()},
+  thImport:async function(){
+    THM.imperr='';THM.impok='';var raw=THM.txt.trim();if(!raw){THM.imperr='請先貼上 JSON 或選擇檔案。';sched();return}
+    var o;try{o=JSON.parse(raw)}catch(e){THM.imperr='JSON 格式錯誤:'+e.message;sched();return}
+    var v=window.ThemePackManager.validate(o);if(!v.ok){THM.imperr=v.err;sched();return}
+    var cfg=THM.cfg||{activeId:'default',packs:[]},ex=cfg.packs.filter(function(x){return x.id===v.pack.id})[0];
+    if(cfg.packs.length>=30&&!ex){THM.imperr='最多只能安裝 30 個主題,請先刪除不用的。';sched();return}
+    if(ex){var ok=await ask('已有相同 ID「'+v.pack.id+'」的主題,要覆蓋嗎?','覆蓋');if(!ok)return}
+    var nc={activeId:cfg.activeId,packs:cfg.packs.filter(function(x){return x.id!==v.pack.id}).concat([v.pack])};
+    THM.busy=true;sched();
+    try{await thSave(nc);THM.impok='已匯入「'+v.pack.name+'」。可先按「僅自己預覽」確認,再「套用至全站」。';THM.txt=''}catch(e){THM.imperr=String(e&&e.message||e)}
+    THM.busy=false;sched()},
+  thApply:async function(d){
+    var cfg=THM.cfg||{activeId:'default',packs:[]},p=cfg.packs.filter(function(x){return x.id===d.id})[0];if(d.id!=='default'&&!p)return;
+    var ok=await ask('套用「'+(p?p.name:'系統標準風格')+'」到全站?所有使用者重新整理或登入後都會看到。','套用至全站');if(!ok)return;
+    try{window.ThemePackManager.clearPreview();await thSave({activeId:d.id,packs:cfg.packs});toast('已套用至全站')}catch(e){toast(String(e&&e.message||e))}
+    sched()},
+  thDel:async function(d){
+    var cfg=THM.cfg||{activeId:'default',packs:[]},p=cfg.packs.filter(function(x){return x.id===d.id})[0];if(!p)return;
+    var ok=await ask('刪除主題「'+p.name+'」?'+(cfg.activeId===d.id?'它目前是全站主題,刪除後會自動改回系統標準風格。':'')+'無法復原。','刪除');if(!ok)return;
+    var nc={activeId:cfg.activeId===d.id?'default':cfg.activeId,packs:cfg.packs.filter(function(x){return x.id!==d.id})};
+    try{if(window.ThemePackManager.previewId()===d.id)window.ThemePackManager.clearPreview();await thSave(nc);toast('已刪除')}catch(e){toast(String(e&&e.message||e))}
+    sched()}
+});
 function supNotice(){
   var td=today(),NI=(SEC.items||[]).filter(isNoticeItem).map(function(x){var m=noticeMetaA(x);return Object.assign({},x,{date:m.date,nt:m.t})}).sort(function(a,b){return b.nt-a.nt}),
   h='<div class="note info">這裡新增的公告會顯示在<b>登入畫面</b>:每則預設收合,只看得到標題;使用者有<b>未讀公告</b>時會標紅點,且必須把每則未讀公告展開閱讀後,<b>登入鈕才會啟用</b>。修改公告時可選擇是否「標為新公告」(重新出現紅點)。已讀紀錄存在使用者各自的裝置上。登入前所有人都看得到,請勿放入個資。</div>'
@@ -2569,9 +2804,9 @@ function supView(){
     return h+(TM.err?'<div class="note bad">'+esc(TM.err)+'</div><button class="btn" data-a="supRefresh">再試一次</button>':'<div class="note info" role="status">正在從 Google 雲端整合所有社工的資料,人數與照片多時可能需要十幾秒…</div>');
   }
   if(TM.err)h+='<div class="note bad">'+esc(TM.err)+'(目前顯示的是上一次載入的資料)</div>';
-  var tabs=[['poa','年度 POA'],['dash','中心總覽'],['ana','數據分析'],['mon','月度場次與照片'],['rpt','成果報告下載'],['sec','秘']];
+  var tabs=[['poa','年度 POA'],['dash','中心總覽'],['ana','數據分析'],['rate','執行率分析表'],['mon','月度場次與照片'],['rpt','成果報告下載'],['sec','秘']];
   h+='<div class="tabs nosp" role="tablist">'+tabs.map(function(t){return'<button role="tab" data-a="supsub" data-v="'+t[0]+'" aria-selected="'+(SV.sub===t[0])+'"'+(t[0]==='sec'?' title="登入畫面小驚喜設定" style="font-size:.72rem;padding:.3rem .55rem;opacity:.65"':'')+'>'+t[1]+'</button>'}).join('')+'</div>';
-  return h+withTeam(function(){return SV.sub==='ana'?supAna():SV.sub==='mon'?supMon():SV.sub==='poa'?supPoa():SV.sub==='rpt'?supRpt():SV.sub==='sec'?supSec():supDash()});
+  return h+withTeam(function(){return SV.sub==='ana'?supAna():SV.sub==='rate'?supRate():SV.sub==='mon'?supMon():SV.sub==='poa'?supPoa():SV.sub==='rpt'?supRpt():SV.sub==='sec'?supSec():supDash()});
 }
 function supFilterBar(noWarn){
   var fy={},ce={},ow={};TS.projects.forEach(function(p){fy[p.fy||'FY26']=1;ce[p.center||'']=1;ow[p.owner]=1});
@@ -2662,9 +2897,9 @@ function supAna(){
   h+='<section class="sec"><header>每月活動場次(依活動日期)</header><div class="body"><div class="rem" style="margin-bottom:.4rem"><span style="color:var(--ok)">■</span> 已辦理　<span style="color:var(--info)">■</span> 未辦理　<span style="color:var(--muted)">■</span> 取消</div>'
    +(yms.length?yms.map(function(k){var x=D.ev[k],t=x.done+x.wait+x.cancel,w=function(n){return(emx?n/emx*100:0).toFixed(1)+'%'};
      return'<div class="hb"><span>'+k.replace('-','/')+'</span><span class="trk" role="img" aria-label="'+k+' 已辦理'+x.done+' 未辦理'+x.wait+' 取消'+x.cancel+'" style="display:flex"><i style="position:static;width:'+w(x.done)+';background:var(--ok)"></i><i style="position:static;width:'+w(x.wait)+';background:var(--info)"></i><i style="position:static;width:'+w(x.cancel)+';background:var(--muted)"></i></span><span>'+x.done+' / '+t+' 場</span></div>'}).join(''):'<div class="rem">尚無場次</div>')+'</div></section>';
-  mx=0;KINDS.forEach(function(k){mx=Math.max(mx,D.ek[k],D.ak[k])});
+  var ge=0,ga=0;KGROUP['受助家庭'].forEach(function(k){ge+=D.ek[k]||0;ga+=D.ak[k]||0});mx=Math.max(ge,ga);KINDS.forEach(function(k){mx=Math.max(mx,D.ek[k],D.ak[k])});
   h+='<section class="sec"><header>各對象參與人次(預期 vs 實際)</header><div class="body"><div class="rem" style="margin-bottom:.4rem">淺色為預期人次,深色為實際出席人次。</div>'
-   +KINDS.filter(function(k){return D.ek[k]||D.ak[k]}).map(function(k){return hbar(k,D.ek[k],D.ak[k],mx,D.ak[k]+' / '+D.ek[k]+(D.ek[k]?'('+pct(D.ak[k],D.ek[k])+'%)':''))}).join('')+'</div></section>';
+   +((ge||ga)?hbar('受助家庭合計(受助童、手足、家長)',ge,ga,mx,ga+' / '+ge+(ge?'('+pct(ga,ge)+'%)':'')):'')+KINDS.filter(function(k){return D.ek[k]||D.ak[k]}).map(function(k){return hbar(k,D.ek[k],D.ak[k],mx,D.ak[k]+' / '+D.ek[k]+(D.ek[k]?'('+pct(D.ak[k],D.ek[k])+'%)':''))}).join('')+'</div></section>';
   var by_={};D.rows.forEach(function(r){var k=r.p.owner,x=by_[k]=by_[k]||{rows:[]};x.rows.push(r)});
   var oh=Object.keys(by_).map(function(k){var t=supTotals(by_[k].rows),u=TM.users[k]||{};return{k:k,name:u.name||'(未知同工)',t:t,at:u.at,warn:by_[k].rows.filter(function(r){return r.f.length}).length}}).sort(function(a,b){return a.name>b.name?1:-1});
   h+='<section class="sec"><header>社工彙總</header><div class="body flush"><div class="tw"><table><thead><tr><th>社工</th><th class="n">方案</th><th class="n">預算</th><th class="n">已核銷</th><th>執行率</th><th class="n">場次</th><th class="n">人次達成</th><th class="n">警示方案</th><th>最後同步</th></tr></thead><tbody>'
@@ -2684,6 +2919,156 @@ async function supXlsx(){
   evs.forEach(function(e){var p=TS.projects.get(e.projectId)||{},a=att[e.id];r3.push([evDate(e),supOwner(p),p.center||'',p.name||'',e.name||'',evSt(e),e.place||p.place||'',a?a.times:0,e.phN||0,String(e.summary||'').trim()?'是':'否'])});
   sheets=[{name:'方案進度',widths:[10,12,12,26,7,7,10,11,11,9,11,11,10,10,10,10,11,40],rows:r1},{name:'社工彙總',widths:[12,8,12,12,9,10,10,10,10,11,11],rows:r2},{name:'場次清單',widths:[22,10,12,24,28,8,16,10,8,10],rows:r3}];
   try{await downloads.save({filename:'督導彙整_'+today().replace(/-/g,'')+'.xlsx',data:xlsxBuild(sheets)});toast('已儲存 Excel')}catch(e){if(e&&e.code!=='declined')toast('下載失敗')}
+}
+
+/* ----- 5. 執行率分析表(每月):方案執行率、場次、人數人次、經費保留 ----- */
+var RT_RED=0.8;
+/* 預計場次(原始計畫書):可填「4」(算在計畫月份),或「10月:4、11月:3」(各月份分開) */
+function plannedMap(p){var s=String(p&&p.plannedSessions!=null?p.plannedSessions:'').trim(),m={};if(!s)return m;var any=false;
+  s.split(/[、,，;；\n]+/).forEach(function(x){var r=/^\s*(\d{1,2})\s*月?\s*[:：=]\s*(\d+)/.exec(x);if(r){var k=(+r[1])+'月';m[k]=(m[k]||0)+(+r[2]);any=true}});
+  if(!any){var n=parseInt(s,10);if(!isNaN(n)&&n>0)m[(p&&p.month)||MONTHS[0]]=n}
+  return m}
+function rtYM(fy,m){var d=monthDate(fy,m);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
+function rtFm(c){var b=S.budgets.get(c.budgetId);return c.fromMonth||(b&&b.month)||''}
+function rtExpMo(p,e){var b=S.budgets.get(e.budgetId);if(!b&&!noPlanOf(p))return null;return b?(e.useMonth||b.month):(e.useMonth||(e.date?(+e.date.slice(5,7))+'月':''))}
+function rtSpentOf(p,cs,code,m){var t=0;S.expenditures.forEach(function(e){if(e.projectId!==p.id)return;var b=S.budgets.get(e.budgetId);if(poaCodeOf(p,b||e,cs)!==code)return;if(rtExpMo(p,e)===m)t+=Number(e.amount)||0});return t}
+/* 當月場次與人數人次:受助家庭(受助童+手足+受助家長)、社區童、社區居民;社工員/志工/督導/講師不計 */
+function rtAct(p,ym){
+  var r={g:0,jp:0,jt:0,lp:0,lt:0,hp:0,ht:0},jp={},lp={},hp={},evOk={};
+  S.events.forEach(function(e){if(e.projectId!==p.id||!e.date||e.date.slice(0,7)!==ym)return;evOk[e.id]=1;if(evSt(e)==='已辦理')r.g++});
+  S.attendances.forEach(function(a){if(a.projectId!==p.id||!evOk[a.eventId])return;var g=kindGroup(a.kind),t=Number(a.times)||0,ro=a.roster||[];
+    if(g==='受助家庭'){r.jt+=t;ro.forEach(function(c){jp[a.kind+'|'+c]=1;hp[a.kind+'|'+c]=1});r.ht+=t}
+    else if(a.kind==='社區童'){r.lt+=t;ro.forEach(function(c){lp[c]=1;hp['社區童|'+c]=1});r.ht+=t}
+    else if(a.kind==='社區居民'){ro.forEach(function(c){hp['社區居民|'+c]=1});r.ht+=t}});
+  r.jp=Object.keys(jp).length;r.lp=Object.keys(lp).length;r.hp=Object.keys(hp).length;return r}
+/* 必須在 withTeam 內呼叫 */
+function rtSel(){
+  var fys={},cs={};S.poaPlans.forEach(function(pl){fys[pl.fy]=1;if(pl.center)cs[pl.center]=1});
+  var fl=Object.keys(fys).sort().reverse(),fy=SV.rtf&&fys[SV.rtf]?SV.rtf:(fys[curFY()]?curFY():fl[0]||curFY());
+  var cm=(new Date().getMonth()+1)+'月',m=SV.rtm&&MONTHS.indexOf(SV.rtm)>=0?SV.rtm:(MONTHS.indexOf(cm)>=0?cm:MONTHS[0]);
+  var cl=Object.keys(cs).sort(),c=SV.rtc&&cs[SV.rtc]?SV.rtc:'';
+  return{fy:fy,m:m,c:c,fys:fl,cs:cl}}
+function rtNoteKey(r){return r.fy+'|'+r.m+'|'+r.code+'|'+(r.pid||'')+'|'+(r.name||'')}
+function rtNotes(){if(SV.rnote)return SV.rnote;var o={};try{o=JSON.parse(localStorage.getItem('rtNotes')||'{}')||{}}catch(e){}SV.rnote=o;return o}
+function rtNoteOf(r){var n=rtNotes(),k=rtNoteKey(r);return n[k]!=null?n[k]:r.auto}
+function rtBuild(fy,m,center){
+  var rows=[],resv=[],idx=MONTHS.indexOf(m),ym=rtYM(fy,m),centers={},usedAct={},usedSp={};
+  S.poaPlans.forEach(function(plan){
+    if(plan.fy!==fy||(center&&plan.center!==center))return;
+    var vs=versionsOf(plan.id),l=vs[vs.length-1];if(!l)return;centers[plan.center]=1;
+    var L=cellMap(l.lines),st=poaStats(plan.center),order=[];
+    (l.lines||[]).forEach(function(x){if(order.indexOf(x.c)<0)order.push(x.c)});
+    codesOfMaps(L,st.plan,st.spent).forEach(function(c){if(order.indexOf(c)<0)order.push(c)});
+    order.forEach(function(code){
+      var base=L[code+SEP+m]||0,ps=projsOfCode(code,plan.center),its=(l.items||[]).filter(function(i){return i.c===code}),spl=poaSplit(l,code,plan.center,null),asl=asgSlots(l,code),ks=[];
+      if(its.length>1)its.forEach(function(it){var pid='';(it.slotIdx||[]).forEach(function(i){if(asl[i]&&asl[i].bind)pid=asl[i].bind});ks.push({name:it.name,p:pid?S.projects.get(pid):null,base:Number((it.vals||{})[m])||0})});
+      else if(spl.split)ps.filter(function(x){return spl.map[x.id]!=null}).forEach(function(x){ks.push({name:x.name,p:x,base:spl.total?Math.round(base*spl.map[x.id]/spl.total*100)/100:0})});
+      var list=ks.length?ks:[{name:codeName(code,l),p:ps.length===1?ps[0]:null,base:base,single:true}];
+      list.forEach(function(k){
+        var p=k.p,cs=p?poaCodesFor(p):[],own=p&&cs[0]===code&&!usedAct[p.id],spk=p?p.id+SEP+code:'',dupSp=!k.single&&p&&usedSp[spk];
+        /* 不重複計算:方案有多個事工編碼時,場次/人數只算在第一個編碼;同一方案綁在同編碼多列時,核銷與場次只算在第一列 */
+        var spent=k.single?(st.spent[code+SEP+m]||0):(p&&!dupSp?rtSpentOf(p,cs,code,m):0);
+        if(own)usedAct[p.id]=1;if(p&&!k.single)usedSp[spk]=1;
+        var act=own?rtAct(p,ym):{g:0,jp:0,jt:0,lp:0,lt:0,hp:0,ht:0},pl=own?(plannedMap(p)[m]||0):0;
+        if(!k.base&&!spent&&!pl&&!act.g&&!act.ht)return;
+        var nm=k.name||(p&&p.name)||codeName(code,l)||'',nt=[];
+        if(p){S.expenditures.forEach(function(e){if(e.projectId===p.id&&e.diffNote&&rtExpMo(p,e)===m&&poaCodeOf(p,S.budgets.get(e.budgetId)||e,cs)===code)nt.push(String(e.diffNote).trim())});
+          S.carryovers.forEach(function(c){if(c.projectId===p.id&&rtFm(c)===m)nt.push('保留 $'+money(c.amount)+' 延至'+(c.toMonth||'?')+(c.reason?'('+String(c.reason).trim()+')':''))})}
+        var rate=k.base>0?spent/k.base:null;
+        rows.push({fy:fy,m:m,code:code,pid:p?p.id:'',name:nm,label:'#'+code+' '+nm,base:k.base,spent:spent,diff:Math.round((k.base-spent)*100)/100,rate:rate,red:k.base>0&&rate<RT_RED,
+          multi:(p&&cs.length>1)?cs.join('、'):'',planned:pl,g:act.g,hp:act.hp,ht:act.ht,jp:act.jp,jt:act.jt,lp:act.lp,lt:act.lt,auto:nt.join(';'),center:plan.center,owner:p?supOwner(p):''})})});
+    S.carryovers.forEach(function(c){var p=S.projects.get(c.projectId);if(!p||p.center!==plan.center||fyOf(p.id)!==fy)return;var fi=MONTHS.indexOf(rtFm(c));if(fi<0||fi>idx)return;
+      var cs=poaCodesFor(p),cd=poaCodeOf(p,S.budgets.get(c.budgetId)||c,cs),np=projsOfCode(cd,plan.center).length;
+      var dd=c.resolvedDate||(c.resolvedAt?ymd(new Date(c.resolvedAt)):''),done=!isActive(c);
+      resv.push({label:'#'+cd+' '+(np>1?p.name:(codeName(cd,l)||p.name)),from:rtFm(c),to:c.toMonth||'',amt:Number(c.amount)||0,reason:String(c.reason||'').trim(),done:done,date:done?dd:'',note:String(c.resolvedNote||'').trim(),fi:fi,at:c.createdAt||0})})});
+  resv.sort(function(a,b){return a.fi-b.fi||a.at-b.at});
+  var t={base:0,spent:0,diff:0,planned:0,g:0,hp:0,ht:0,jp:0,jt:0,lp:0,lt:0};
+  rows.forEach(function(r){['base','spent','diff','planned','g','hp','ht','jp','jt','lp','lt'].forEach(function(k){t[k]+=r[k]})});
+  t.rate=t.base>0?t.spent/t.base:null;t.red=t.base>0&&t.rate<RT_RED;t.diff=Math.round(t.diff*100)/100;
+  return{rows:rows,resv:resv,t:t}}
+function rtResvText(r){return(r.reason||'')+(r.done?'【'+(r.date?r.date.replace(/-/g,'/'):'日期未填')+' 用畢'+(r.note?':'+r.note:'')+'】':'')}
+function rtPct(r){return r==null?'—':(Math.round(r*1000)/10)+'%'}
+function supRate(){
+  var sel=rtSel(),d=rtBuild(sel.fy,sel.m,sel.c),o=function(a,cur,all){return(all?'<option value="">'+all+'</option>':'')+a.map(function(v){return'<option value="'+esc(v)+'"'+(cur===v?' selected':'')+'>'+esc(v)+'</option>'}).join('')};
+  var fl=function(l,k,html){return'<label style="display:grid;gap:.15rem;font-size:.8rem;color:var(--muted)">'+l+'<select data-sc="'+k+'">'+html+'</select></label>'};
+  var h='<div class="bar nosp" style="align-items:flex-end;margin:.2rem 0 1rem">'+fl('年度','rtf',o(sel.fys.length?sel.fys:[sel.fy],sel.fy))+fl('月份','rtm',o(MONTHS,sel.m))+(sel.cs.length>1?fl('中心','rtc',o(sel.cs,sel.c,'全部中心')):'')
+   +'<button class="btn" data-a="supRateXlsx">⬇ 匯出 Excel(執行率分析表)</button></div>';
+  h+='<div class="note info">本表依「年度 POA 生效版本」逐列統計 <b>'+esc(sel.fy)+' '+esc(sel.m)+'</b>:執行率 = 當月已核銷 ÷ 當月 POA 登記額,低於 '+Math.round(RT_RED*100)+'% 以紅字標示並請填寫備註;場次、人數、人次依活動日期落在當月的資料計算。下方經費保留為累計(保留所屬月份至本月)。備註可直接修改(存在這台電腦的瀏覽器,匯出 Excel 時帶入)。</div>';
+  if(!d.rows.length)return h+'<div class="empty"><b>這個月份沒有可統計的方案</b>請確認已在「年度 POA」建立該年度版本,且該月有登記額、核銷或場次。</div>';
+  var td=function(v,c){return'<td class="n'+(c?' '+c:'')+'">'+v+'</td>'};
+  var body=d.rows.map(function(r){var k=rtNoteKey(r),nt=rtNoteOf(r),warn=r.red&&!String(nt).trim();
+    return'<tr><td><b>'+esc(r.label)+'</b>'+(r.owner?'<br><small class="rem">承辦:'+esc(r.owner)+'</small>':'')+(r.multi?'<br><small class="rem">此方案有多個編碼('+esc(r.multi)+'):場次與人數只計在第一個編碼</small>':'')+'</td>'+td(money(r.base))+td(money(r.spent))+td(money(r.diff))
+     +'<td class="n"'+(r.red?' style="color:#c0392b;font-weight:700"':'')+'>'+rtPct(r.rate)+(warn?'<br><span class="pill bad">請說明</span>':'')+'</td>'
+     +'<td><input type="text" data-rnote="'+esc(k)+'" value="'+esc(nt)+'" style="width:100%;min-width:12rem" aria-label="備註"></td>'
+     +td(r.planned)+td(r.g)+td(r.hp)+td(r.ht)+td(r.jp)+td(r.jt)+td(r.lp)+td(r.lt)+'</tr>'}).join('');
+  var t=d.t,foot='<tr><td>小計</td>'+td(money(t.base))+td(money(t.spent))+td(money(t.diff))+'<td class="n"'+(t.red?' style="color:#c0392b;font-weight:700"':'')+'>'+rtPct(t.rate)+'</td><td></td>'+td(t.planned)+td(t.g)+td(t.hp)+td(t.ht)+td(t.jp)+td(t.jt)+td(t.lp)+td(t.lt)+'</tr>';
+  h+='<section class="sec"><header>'+esc(sel.fy)+' '+esc(sel.m)+' 方案執行率</header><div class="body flush"><div class="tw"><table><thead><tr><th>方案計畫</th><th class="n">POA登記額</th><th class="n">實際執行金額</th><th class="n">差異</th><th class="n">執行率</th><th>備註(差異/經費保留說明)</th><th class="n">預計場次</th><th class="n">實際場次</th><th class="n">人數</th><th class="n">人次</th><th class="n">受助家庭人數</th><th class="n">受助家庭人次</th><th class="n">社區童人數</th><th class="n">社區童人次</th></tr></thead><tbody>'+body+'</tbody><tfoot>'+foot+'</tfoot></table></div></div></section>';
+  var rb=d.resv.length?d.resv.map(function(r){return'<tr><td>'+esc(r.label)+'</td><td>'+esc(r.from)+'</td><td>'+esc(r.to)+'</td>'+td(money(r.amt))+'<td class="rest">'+esc(rtResvText(r))+'</td><td>'+(r.done?'<span class="pill run">✔ 用畢'+(r.date?'<br>'+esc(r.date.slice(5).replace('-','/')):'')+'</span>':'<span class="pill wait">保留中</span>')+'</td></tr>'}).join(''):'<tr><td colspan="6" class="rem">尚無保留紀錄</td></tr>';
+  h+='<section class="sec"><header>'+esc(sel.fy)+'年度經費保留備註(累計至'+esc(sel.m)+')</header><div class="body flush"><div class="tw"><table><thead><tr><th>方案計畫</th><th>回存保留(月份)</th><th>保留使用(月份)</th><th class="n">金額</th><th>用途說明</th><th>用畢/確認</th></tr></thead><tbody>'+rb+'</tbody></table></div></div><p class="hint" style="padding:.5rem .9rem">「用畢/確認」連動社工系統「經費保留/展延單」:狀態改為「已解除」即顯示用畢與解除日期,解除說明併入用途說明。</p></section>';
+  return h}
+/* 通用:帶樣式的 xlsx 寫出(字型、底色、框線、合併、列高、紅字) */
+function xlsxStyled(sh){
+  var enc=new TextEncoder(),files=[],H='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n',add=function(n,t){files.push({name:n,data:enc.encode(t)})};
+  var fonts=['<font><sz val="11"/><name val="Calibri"/></font>'],fills=['<fill><patternFill patternType="none"/></fill>','<fill><patternFill patternType="gray125"/></fill>'],borders=['<border><left/><right/><top/><bottom/><diagonal/></border>'],xfs=['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'],NF={'General':0,'#,##0':3,'0%':9};
+  var reg=function(a,x){var i=a.indexOf(x);if(i<0){a.push(x);i=a.length-1}return i};
+  var side=function(t,s){return s?'<'+t+' style="'+(s==='m'?'medium':'thin')+'"><color rgb="FF000000"/></'+t+'>':'<'+t+'/>'};
+  var xfOf=function(s){if(!s)return 0;
+    var f=reg(fonts,'<font>'+(s.b?'<b/>':'')+'<sz val="'+(s.z||12)+'"/>'+(s.c?'<color rgb="FF'+s.c+'"/>':'')+'<name val="'+xesc(s.n||'Microsoft JhengHei Light')+'"/></font>');
+    var fi=s.fill?reg(fills,'<fill><patternFill patternType="solid"><fgColor rgb="FF'+s.fill+'"/><bgColor indexed="64"/></patternFill></fill>'):0,b=s.bd||{};
+    var bi=reg(borders,'<border>'+side('left',b.l)+side('right',b.r)+side('top',b.t)+side('bottom',b.b)+'<diagonal/></border>');
+    return reg(xfs,'<xf numFmtId="'+(NF[s.nf||'General']||0)+'" fontId="'+f+'" fillId="'+fi+'" borderId="'+bi+'" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment'+(s.h?' horizontal="'+s.h+'"':'')+(s.v?' vertical="'+s.v+'"':'')+(s.w?' wrapText="1"':'')+'/></xf>')};
+  var rowsX={},maxR=0;
+  Object.keys(sh.cells).forEach(function(k){var p=k.split(','),r=+p[0],c=+p[1],cell=sh.cells[k],v=cell.v,x=xfOf(cell.s),ref=colName(c-1)+r,s=x?' s="'+x+'"':'';
+    (rowsX[r]=rowsX[r]||[]).push({c:c,x:(v===''||v==null)?'<c r="'+ref+'"'+s+'/>':(typeof v==='number'?'<c r="'+ref+'"'+s+'><v>'+v+'</v></c>':'<c r="'+ref+'"'+s+' t="inlineStr"><is><t xml:space="preserve">'+xesc(v)+'</t></is></c>')});if(r>maxR)maxR=r});
+  var sd='';for(var r=1;r<=maxR;r++){var cs=(rowsX[r]||[]).sort(function(a,b){return a.c-b.c}),ht=sh.rows&&sh.rows[r];sd+='<row r="'+r+'"'+(ht?' ht="'+ht+'" customHeight="1"':'')+'>'+cs.map(function(c){return c.x}).join('')+'</row>'}
+  add('[Content_Types].xml',H+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
+  add('_rels/.rels',H+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+  add('xl/workbook.xml',H+'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="'+xesc(sh.name)+'" sheetId="1" r:id="rId1"/></sheets></workbook>');
+  add('xl/_rels/workbook.xml.rels',H+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
+  add('xl/styles.xml',H+'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="'+fonts.length+'">'+fonts.join('')+'</fonts><fills count="'+fills.length+'">'+fills.join('')+'</fills><borders count="'+borders.length+'">'+borders.join('')+'</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="'+xfs.length+'">'+xfs.join('')+'</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>');
+  var cols=(sh.cols||[]).map(function(w,i){return w?'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>':''}).join('');
+  add('xl/worksheets/sheet1.xml',H+'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetFormatPr defaultRowHeight="16.5"/>'+(cols?'<cols>'+cols+'</cols>':'')+'<sheetData>'+sd+'</sheetData>'+((sh.merges&&sh.merges.length)?'<mergeCells count="'+sh.merges.length+'">'+sh.merges.map(function(m){return'<mergeCell ref="'+m+'"/>'}).join('')+'</mergeCells>':'')+'<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>');
+  return zipStore(files)}
+/* 依範本版面組出「執行率分析表」工作表 */
+function rtSheet(d,fy,m){
+  var C={},merges=[],rowsH={},F1='Microsoft JhengHei Light',F2='Adobe 明體 Std L',G='D9D9D9';
+  var bd=function(a){return{l:a,r:a,t:a,b:a}};
+  var put=function(r,c,v,s){C[r+','+c]={v:v,s:s}};
+  var mg=function(r1,c1,r2,c2,v,s){for(var r=r1;r<=r2;r++)for(var c=c1;c<=c2;c++)put(r,c,(r===r1&&c===c1)?v:'',s);if(r1!==r2||c1!==c2)merges.push(colName(c1-1)+r1+':'+colName(c2-1)+r2)};
+  var outline=function(r1,c1,r2,c2){for(var r=r1;r<=r2;r++)for(var c=c1;c<=c2;c++){var cell=C[r+','+c];if(!cell)continue;var b=Object.assign({},cell.s.bd);if(r===r1)b.t='m';if(r===r2)b.b='m';if(c===c1)b.l='m';if(c===c2)b.r='m';cell.s=Object.assign({},cell.s,{bd:b})}};
+  var hs={n:F1,z:12,b:1,fill:G,h:'center',v:'center',w:1,bd:bd('t')};
+  mg(1,1,2,1,'方案計畫',hs);mg(1,2,2,2,'實際執行金額',hs);mg(1,3,2,3,'差異',hs);mg(1,4,2,4,'執行率',hs);put(1,5,'備註(差異/經費保留說明)',hs);put(2,5,'執行率紅字請說明',hs);
+  mg(1,6,2,6,'預計辦理場次',hs);mg(1,7,2,7,'實際辦理場次',hs);mg(1,8,2,8,'人數',hs);mg(1,9,2,9,'人次',hs);mg(1,10,2,10,'受助家庭\n人數',hs);mg(1,11,2,11,'受助家庭\n人次',hs);
+  put(1,12,'社區童',hs);put(1,13,'社區童',hs);put(2,12,'人數',hs);put(2,13,'人次',hs);
+  rowsH[1]=63;rowsH[2]=47.25;
+  var n=Math.max(17,d.rows.length),r0=3,len=function(s){var u=0;String(s||'').split('').forEach(function(ch){u+=ch.charCodeAt(0)>255?2:1});return u};
+  for(var i=0;i<n;i++){var r=r0+i,x=d.rows[i],sl={n:F1,z:12,fill:G,h:'left',v:'top',w:1,bd:bd('t')},sr=function(fill,nf,red){return{n:F2,z:12,fill:fill,nf:nf,h:'right',v:'center',bd:bd('t'),c:red?'FF0000':''}},sc=function(fill){return{n:F2,z:12,fill:fill,h:'center',v:'center',bd:bd('t')}};
+    if(x){var note=rtNoteOf(x);
+      put(r,1,x.label,sl);put(r,2,x.spent,sr('','#,##0'));put(r,3,x.diff,sr(G,'#,##0'));put(r,4,x.rate==null?'':Math.round(x.rate*1000)/1000,sr(G,'0%',x.red));
+      put(r,5,note,{n:'新細明體',z:12,w:1,v:'center',bd:bd('t')});
+      put(r,6,x.planned,sc());put(r,7,x.g,sc());put(r,8,x.hp,sc(G));put(r,9,x.ht,sc(G));put(r,10,x.jp,sc());put(r,11,x.jt,sc());put(r,12,x.lp,sc());put(r,13,x.lt,sc());
+      rowsH[r]=Math.max(16.5,Math.ceil(len(x.label)/46)*16.5,Math.ceil(len(note)/38)*16.5)}
+    else{put(r,1,'',sl);put(r,2,'',sr(''));put(r,3,'',sr(G));put(r,4,'',sr(G,'0%'));put(r,5,'',{n:'新細明體',z:12,bd:bd('t')});for(var c=6;c<=13;c++)put(r,c,'',sc(c===8||c===9?G:''));rowsH[r]=16.5}}
+  var rt=r0+n,t=d.t,ts={n:F1,z:12,b:1,fill:G,h:'right',v:'center',bd:bd('t')};
+  put(rt,1,'小計',{n:'Microsoft JhengHei',z:14,fill:G,h:'right',bd:bd('t')});put(rt,2,t.spent,Object.assign({nf:'#,##0'},ts));put(rt,3,t.diff,Object.assign({nf:'#,##0'},ts));put(rt,4,t.rate==null?'':Math.round(t.rate*1000)/1000,{n:F2,z:12,fill:G,nf:'0%',h:'right',v:'center',bd:bd('t'),c:t.red?'FF0000':''});
+  put(rt,5,'',ts);[t.planned,t.g,t.hp,t.ht,t.jp,t.jt,t.lp,t.lt].forEach(function(v,i){put(rt,6+i,v,{n:F1,z:12,b:1,fill:G,h:'center',v:'center',bd:bd('t')})});
+  rowsH[rt]=19.5;outline(1,1,rt,13);
+  var h1=rt+1,h2=rt+2,t1={n:F1,z:18,b:1,fill:G,h:'center',v:'center',w:1,bd:bd('t')},t2={n:F1,z:12,b:1,fill:G,h:'center',v:'center',w:1,bd:bd('t')};
+  mg(h1,1,h1,5,fy+'年度經費保留備註(累計)',t1);mg(h1,6,h2,12,'用途說明',t1);put(h1,13,'用畢',Object.assign({},t1,{z:14}));put(h2,13,'確認',Object.assign({},t1,{z:14}));
+  mg(h2,1,h2,2,'方案計畫',t2);put(h2,3,'回存保留(月份)',t2);put(h2,4,'保留使用(月份)',t2);put(h2,5,'金額',t2);rowsH[h1]=46.5;rowsH[h2]=48;
+  var rn=Math.max(12,d.resv.length),q0=h2+1;
+  for(var j=0;j<rn;j++){var rr=q0+j,y=d.resv[j],cs2={n:'Adobe 明體 Std L',z:14,h:'center',v:'center',bd:bd('t')},tx=y?rtResvText(y):'';
+    mg(rr,1,rr,2,y?y.label:'',{n:F1,z:12,h:'center',v:'center',w:1,bd:bd('t')});put(rr,3,y?y.from:'',cs2);put(rr,4,y?y.to:'',cs2);put(rr,5,y?y.amt:'',Object.assign({nf:'#,##0'},cs2));
+    mg(rr,6,rr,12,tx,{n:'新細明體',z:12,h:'left',v:'center',w:1,bd:bd('t')});
+    put(rr,13,y&&y.done?'✔ 用畢'+(y.date?'\n'+y.date.slice(5).replace('-','/'):''):'',{n:'新細明體',z:10,h:'center',v:'center',w:1,bd:bd('t')});
+    rowsH[rr]=y?Math.max(18,Math.ceil(len(tx)/75)*18,Math.ceil(len(y.label)/62)*18,y.done?30:0):18}
+  outline(h1,1,q0+rn-1,13);
+  return{name:(fy+' '+m).slice(0,31),cols:[52.43,9.86,9.5,8.57,44.43,7.5,7.5,8,8,9,9,7.5,7.7],rows:rowsH,cells:C,merges:merges}}
+async function supRateXlsx(){
+  var r=withTeam(function(){var s=rtSel(),d=rtBuild(s.fy,s.m,s.c);return{s:s,d:d}});
+  if(!r.d.rows.length){toast('這個月份沒有可匯出的資料');return}
+  var sh=rtSheet(r.d,r.s.fy,r.s.m);
+  try{await downloads.save({filename:'執行率分析表_'+r.s.fy+'_'+r.s.m+(r.s.c?'_'+r.s.c:'')+'.xlsx',data:xlsxStyled(sh)});toast('已儲存 Excel')}catch(e){if(e&&e.code!=='declined')toast('下載失敗')}
 }
 
 /* ----- 3. 月度場次與照片 ----- */
@@ -2857,8 +3242,21 @@ document.addEventListener('change',function(e){
   else SV[k]=v;
   sched();
 });
-document.addEventListener('input',function(e){var t=e.target;if(t&&t.hasAttribute&&t.hasAttribute('data-sq')){SV.mq=t.value;clearTimeout(SV._qt);SV._qt=setTimeout(function(){sched();setTimeout(function(){var i=document.querySelector('[data-sq]');if(i){i.focus();try{i.setSelectionRange(i.value.length,i.value.length)}catch(x){}}},0)},350)}});
+document.addEventListener('input',function(e){var t=e.target;
+  if(t&&t.hasAttribute&&THM.edit&&(t.hasAttribute('data-thr')||t.hasAttribute('data-thi')||t.hasAttribute('data-thchk'))){
+    var E=THM.edit,v=t.type==='checkbox'?t.checked:Number(t.value),out=t.nextElementSibling;
+    if(t.hasAttribute('data-thchk')){if(t.getAttribute('data-thchk')==='pen')E.particles.enabled=v;else E.cornerDecor.enabled=v}
+    else if(t.hasAttribute('data-thi')){E.cornerDecor.items[Number(t.getAttribute('data-thi'))].size=v;if(out)out.textContent=v+' px'}
+    else{var k=t.getAttribute('data-thr');
+      if(k==='scale'){E.cornerDecor.scale=v/100;if(out)out.textContent=v+'%'}
+      else{E.particles[k]=v;if(out)out.textContent=v+(k==='count'?' 個':' px');
+        if(k==='minSize'&&E.particles.maxSize<v){E.particles.maxSize=v;var mx=document.querySelector('[data-thr="maxSize"]');if(mx){mx.value=v;mx.nextElementSibling.textContent=v+' px'}}
+        if(k==='maxSize'&&E.particles.minSize>v){E.particles.minSize=v;var mn=document.querySelector('[data-thr="minSize"]');if(mn){mn.value=v;mn.nextElementSibling.textContent=v+' px'}}}}
+    window.ThemePackManager.previewDraft(E);return}if(t&&t.hasAttribute&&t.hasAttribute('data-thtxt')){THM.txt=t.value;return}if(t&&t.hasAttribute&&t.hasAttribute('data-rnote')){rtNotes()[t.getAttribute('data-rnote')]=t.value;try{localStorage.setItem('rtNotes',JSON.stringify(SV.rnote))}catch(x){}return}if(t&&t.hasAttribute&&t.hasAttribute('data-sq')){SV.mq=t.value;clearTimeout(SV._qt);SV._qt=setTimeout(function(){sched();setTimeout(function(){var i=document.querySelector('[data-sq]');if(i){i.focus();try{i.setSelectionRange(i.value.length,i.value.length)}catch(x){}}},0)},350)}});
 Object.assign(A,{
+  supRateXlsx:function(){supRateXlsx()},
+  rkOpen:function(){rkOpen()},
+  rkSave:function(){rkSave()},
   supsub:function(d){SV.sub=d.v;if(d.v==='sec'&&!SEC.items)secLoad();sched()},
   secNew:function(){openForm('funitem',null,null)},
   secsub:function(d){SV.secsub=d.v;sched()},
